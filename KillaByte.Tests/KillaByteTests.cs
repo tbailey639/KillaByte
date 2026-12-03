@@ -369,6 +369,9 @@ public class KillaByteTests
             Assert.True(VolumeInspector.GetClusterSizeBytes(tempDir) >= 512);
             Assert.True(AppUpdateChecker.IsNewerVersion("1.0.0", "v1.1.0"));
             Assert.False(AppUpdateChecker.IsNewerVersion("1.1.0", "v1.0.0"));
+
+            // 5. Huge file (>100MB) with 4% saving passes IsWorthCompressing
+            Assert.True(SmartEstimator.IsWorthCompressing(new FileSampleMetrics(0.04, 0.05, 6.2, false), 8.0, 2L * 1024 * 1024 * 1024));
         }
         finally
         {

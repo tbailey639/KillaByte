@@ -224,14 +224,22 @@ public static class SmartEstimator
         }
     }
 
-    public static bool IsWorthCompressing(FileSampleMetrics metrics, double minSavingsPercent)
+    public static bool IsWorthCompressing(FileSampleMetrics metrics, double minSavingsPercent, long fileSizeBytes = 0)
     {
         if (metrics.HasPackedMagic) return false;
+        double maxFrac = Math.Max(metrics.XpressSavedFraction, metrics.LzmsSavedFraction);
         if (metrics.MaxEntropyBitsPerByte >= HighEntropyThreshold && metrics.LzmsSavedFraction < (minSavingsPercent / 100.0))
         {
             return false;
         }
-        return Math.Max(metrics.XpressSavedFraction, metrics.LzmsSavedFraction) * 100.0 >= minSavingsPercent;
+
+        // For huge files (>= 100 MB), 3-7% savings can still reclaim >= 50 MB to several GB
+        if (fileSizeBytes >= 100L * 1024 * 1024 && maxFrac >= 0.03 && (fileSizeBytes * maxFrac) >= 50L * 1024 * 1024)
+        {
+            return true;
+        }
+
+        return maxFrac * 100.0 >= minSavingsPercent;
     }
 
     public static double ComputeShannonEntropy(ReadOnlySpan<byte> data)
@@ -344,7 +352,7 @@ public static class SmartEstimator
             {
                 sampledCount++;
                 var metrics = await ProbeFileMultiOffsetAsync(file, len, ct).ConfigureAwait(false);
-                if (!IsWorthCompressing(metrics, minSavingsPercent))
+                if (!IsWorthCompressing(metrics, minSavingsPercent, len))
                 {
                     continue;
                 }
@@ -409,7 +417,7 @@ public static class SmartEstimator
             if (!skip && len >= SampleChunkBytes && cur.Count < 3)
             {
                 var metrics = await ProbeFileMultiOffsetAsync(file, len, ct).ConfigureAwait(false);
-                if (!IsWorthCompressing(metrics, 5.0))
+                if (!IsWorthCompressing(metrics, 5.0, len))
                 {
                     note = metrics.HasPackedMagic ? "Already packed (magic)" : "High entropy / low gain";
                 }

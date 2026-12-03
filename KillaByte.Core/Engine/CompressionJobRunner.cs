@@ -186,7 +186,7 @@ public sealed class CompressionJobRunner
                 if (!decompress && fileLen >= 256 * 1024 && minSavingsPct > 0)
                 {
                     sampleMetrics = await SmartEstimator.ProbeFileMultiOffsetAsync(file, fileLen, token).ConfigureAwait(false);
-                    if (!SmartEstimator.IsWorthCompressing(sampleMetrics, minSavingsPct))
+                    if (!SmartEstimator.IsWorthCompressing(sampleMetrics, minSavingsPct, fileLen))
                     {
                         Interlocked.Increment(ref skippedLowGainCount);
                         Interlocked.Add(ref totalOriginal, fileLen);
@@ -207,8 +207,10 @@ public sealed class CompressionJobRunner
                     fileLen >= 5L * 1024 * 1024 &&
                     minSavingsPct > 0)
                 {
-                    double actualPct = fileLen > 0 ? (double)(res.OriginalSize - res.SizeOnDisk) / fileLen * 100.0 : 0;
-                    if (actualPct < minSavingsPct * 0.5)
+                    long savedBytes = res.OriginalSize - res.SizeOnDisk;
+                    double actualPct = fileLen > 0 ? (double)savedBytes / fileLen * 100.0 : 0;
+                    bool hugeMeaningfulGain = fileLen >= 100L * 1024 * 1024 && savedBytes >= 50L * 1024 * 1024;
+                    if (!hugeMeaningfulGain && actualPct < minSavingsPct * 0.5)
                     {
                         await _wof.DecompressFileAsync(file, token).ConfigureAwait(false);
                         Interlocked.Increment(ref skippedLowGainCount);
@@ -319,6 +321,23 @@ public sealed class CompressionJobRunner
         {
             game.CompressedSizeBytes = totalResult;
         }
+
+        // Guarantee final 100% progress event arrives after all worker iterations
+        progress.Report(new CompressionProgress
+        {
+            GameId = game.Id,
+            GameTitle = game.Title,
+            CurrentFile = string.Empty,
+            ProcessedFiles = totalFiles,
+            TotalFiles = totalFiles,
+            OriginalBytesProcessed = totalOriginal,
+            CompressedBytesResult = totalResult,
+            IsPaused = false,
+            CurrentCpuPercent = 0,
+            CpuBudgetPercent = settings.CpuCapPercent,
+            IsDecompressing = decompress,
+            IsAutoScheduled = isAutoScheduled
+        });
     }
 
     private static void RecordCompleted(

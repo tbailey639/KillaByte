@@ -135,6 +135,7 @@ public partial class MainWindow : Window
     private bool _isMinimized;
     private bool _allowExit;
     private bool _initializingFilters = true;
+    private volatile bool _isJobActive;
 
     public MainWindow()
     {
@@ -281,6 +282,7 @@ public partial class MainWindow : Window
         }
 
         _activeCts = new CancellationTokenSource();
+        _isJobActive = true;
         CancelJobButton.IsEnabled = true;
 
         var progress = CreateProgressReporter();
@@ -294,6 +296,7 @@ public partial class MainWindow : Window
                 _watchedGameExes,
                 _activeCts.Token);
 
+            _isJobActive = false;
             if (processed is not null)
             {
                 _updateWatcher.WatchGames(_allGames.Select(x => x.Model));
@@ -301,21 +304,30 @@ public partial class MainWindow : Window
                 var summary = processed.HasRegression
                     ? $"Auto-rolled back {processed.Title} due to benchmark regression"
                     : $"Auto-compressed {processed.Title} (saved {GameRowViewModel.FormatBytes(processed.ActualSavedBytes)})";
+                JobProgressBar.Value = 100;
                 ProgressTitleText.Text = summary;
+                ProgressDetailText.Text = "100% · Complete";
                 _trayManager.NotifyInfo("KillaByte Idle Compression", summary);
                 UpdateIdleStatusBar();
             }
         }
         catch (OperationCanceledException)
         {
+            _isJobActive = false;
+            JobProgressBar.Value = 0;
             ProgressTitleText.Text = "Auto-compression paused/cancelled (progress saved)";
+            ProgressDetailText.Text = "Cancelled";
         }
         catch (Exception ex)
         {
+            _isJobActive = false;
+            JobProgressBar.Value = 0;
+            ProgressDetailText.Text = "Stopped";
             ShowInlineMessage($"Auto-scheduler stopped: {ex.Message}");
         }
         finally
         {
+            _isJobActive = false;
             _activeCts.Dispose();
             _activeCts = null;
             CancelJobButton.IsEnabled = false;
@@ -396,6 +408,8 @@ public partial class MainWindow : Window
 
     private Progress<CompressionProgress> CreateProgressReporter() => new(p =>
     {
+        if (!_isJobActive) return;
+
         double pct = p.TotalFiles > 0 ? (double)p.ProcessedFiles / p.TotalFiles * 100.0 : 0;
         _trayManager.UpdateTooltip($"KillaByte - {p.GameTitle} ({pct:F0}%)");
 
@@ -462,7 +476,9 @@ public partial class MainWindow : Window
         }
 
         _activeCts = new CancellationTokenSource();
+        _isJobActive = true;
         CancelJobButton.IsEnabled = true;
+        ProgressDetailText.Text = "Starting batch...";
         var progress = CreateProgressReporter();
         int completed = 0;
 
@@ -483,22 +499,32 @@ public partial class MainWindow : Window
                 ApplyFilters();
             }
 
+            _isJobActive = false;
             _updateWatcher.WatchGames(_allGames.Select(x => x.Model));
+            JobProgressBar.Value = 100;
             ProgressTitleText.Text = $"Batch finished · Compressed {completed} Safe game(s)";
+            ProgressDetailText.Text = "100% · Complete";
             _trayManager.NotifyInfo("Batch Complete", $"Compressed {completed} Safe game(s).");
             UpdateIdleStatusBar();
         }
         catch (OperationCanceledException)
         {
+            _isJobActive = false;
+            JobProgressBar.Value = 0;
             ProgressTitleText.Text = "Batch cancelled (progress saved for resume)";
+            ProgressDetailText.Text = "Cancelled";
             UpdateIdleStatusBar();
         }
         catch (Exception ex)
         {
+            _isJobActive = false;
+            JobProgressBar.Value = 0;
+            ProgressDetailText.Text = "Stopped";
             ShowInlineMessage($"Batch stopped: {ex.Message}");
         }
         finally
         {
+            _isJobActive = false;
             _activeCts.Dispose();
             _activeCts = null;
             CancelJobButton.IsEnabled = false;
@@ -566,8 +592,10 @@ public partial class MainWindow : Window
         }
 
         _activeCts = new CancellationTokenSource();
+        _isJobActive = true;
         CancelJobButton.IsEnabled = true;
         JobProgressBar.Value = 0;
+        ProgressDetailText.Text = "Starting...";
 
         var pref = row.Model.AlgorithmOverride ?? _settings.PreferredAlgorithm;
         var progress = CreateProgressReporter();
@@ -585,23 +613,33 @@ public partial class MainWindow : Window
                 isAutoScheduled: false,
                 watchedGameProcessNames: _watchedGameExes);
 
+            _isJobActive = false;
             GameScanner.ClassifyGameSafety(row.Model, _historyStore);
             _updateWatcher.WatchGames(_allGames.Select(x => x.Model));
             ApplyFilters();
+            JobProgressBar.Value = 100;
             ProgressTitleText.Text = $"{(decompress ? "Decompressed" : "Compressed")} {row.Title}";
+            ProgressDetailText.Text = "100% · Complete";
             UpdateIdleStatusBar();
         }
         catch (OperationCanceledException)
         {
+            _isJobActive = false;
+            JobProgressBar.Value = 0;
             ProgressTitleText.Text = "Operation cancelled (progress saved for resume)";
+            ProgressDetailText.Text = "Cancelled";
             UpdateIdleStatusBar();
         }
         catch (Exception ex)
         {
+            _isJobActive = false;
+            JobProgressBar.Value = 0;
+            ProgressDetailText.Text = "Failed";
             ShowInlineMessage($"Operation failed: {ex.Message} (Click 'Log' on {row.Title} for details)");
         }
         finally
         {
+            _isJobActive = false;
             _activeCts.Dispose();
             _activeCts = null;
             CancelJobButton.IsEnabled = false;
@@ -735,7 +773,7 @@ public partial class MainWindow : Window
         UpdatesButton.IsEnabled = false;
         try
         {
-            var info = await AppUpdateChecker.CheckForUpdatesAsync("1.1.0", CancellationToken.None);
+            var info = await AppUpdateChecker.CheckForUpdatesAsync("1.1.1", CancellationToken.None);
             if (info.UpdateAvailable)
             {
                 var open = MessageBox.Show(

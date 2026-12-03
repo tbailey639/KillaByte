@@ -36,7 +36,7 @@
                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="{x:Static res:Strings.AppTitle}" FontSize="24" FontWeight="SemiBold"/>
-                        <TextBlock Text="v1.1" FontSize="12" Opacity="0.65" VerticalAlignment="Bottom" Margin="8,0,0,4"/>
+                        <TextBlock Text="v1.1.1" FontSize="12" Opacity="0.65" VerticalAlignment="Bottom" Margin="8,0,0,4"/>
                     </StackPanel>
                     <TextBlock Opacity="0.75" FontSize="12.5" TextWrapping="Wrap">
                         <Run Text="{x:Static res:Strings.AppSubtitle}"/>
@@ -244,7 +244,7 @@
 
                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                     <DockPanel Margin="0,0,0,6">
-                        <TextBlock x:Name="ProgressTitleText" Text="{x:Static res:Strings.ReadyStatus}" FontWeight="SemiBold" DockPanel.Dock="Left"/>
+                        <TextBlock x:Name="ProgressTitleText" Text="{x:Static res:Strings.ReadyStatus}" FontWeight="SemiBold" DockPanel.Dock="Left" Margin="0,0,12,0" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="ProgressDetailText" Text="" Opacity="0.75" DockPanel.Dock="Right"/>
                     </DockPanel>
                     <ProgressBar x:Name="JobProgressBar" Height="8" Minimum="0" Maximum="100" Value="0"/>

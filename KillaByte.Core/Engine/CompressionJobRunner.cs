@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using KillaByte.Core.Models;
 using KillaByte.Core.Safety;
@@ -11,15 +12,18 @@ public sealed class CompressionJobRunner
     private readonly OperationJournal _journal;
     private readonly GameHistoryStore _history;
     private readonly CalibrationStore _calibration;
+    private readonly GameManifestStore _manifestStore;
 
     public CompressionJobRunner(
         OperationJournal journal,
         GameHistoryStore? history = null,
-        CalibrationStore? calibration = null)
+        CalibrationStore? calibration = null,
+        GameManifestStore? manifestStore = null)
     {
         _journal = journal;
         _history = history ?? new GameHistoryStore();
         _calibration = calibration ?? new CalibrationStore();
+        _manifestStore = manifestStore ?? new GameManifestStore();
     }
 
     public async Task RunGameJobAsync(
@@ -41,6 +45,23 @@ public sealed class CompressionJobRunner
         if (!decompress && !PathSafety.HasSufficientDiskSpace(game.InstallPath))
         {
             throw new InvalidOperationException("Low disk space on target drive. Free at least 256 MB before compressing.");
+        }
+
+        var mediaType = VolumeInspector.GetDriveMediaType(game.InstallPath);
+        int clusterSize = VolumeInspector.GetClusterSizeBytes(game.InstallPath);
+        game.DriveMedia = mediaType;
+        game.VolumeClusterSizeBytes = clusterSize;
+
+        double minSavingsPct = settings.AutoTuneForDriveType && mediaType == DriveMediaType.Hdd
+            ? settings.MinSavingsPercentHdd
+            : settings.MinSavingsPercentSsd;
+
+        int maxWorkers = 1;
+        if (!decompress &&
+            mediaType != DriveMediaType.Hdd &&
+            settings.CpuCapPercent >= 15.0)
+        {
+            maxWorkers = ResourceGovernor.GetAdaptiveWorkerCount(settings.CpuCapPercent);
         }
 
         var journalAlgo = preference == CompressionPreference.Auto
@@ -82,31 +103,34 @@ public sealed class CompressionJobRunner
         int processedFiles = journalState.CompletedFiles.Count;
         long totalOriginal = 0;
         long totalResult = 0;
-        var lastReport = DateTime.MinValue;
+        long lastReportTicks = 0;
         var ioWindowStart = Stopwatch.StartNew();
         long ioWindowBytes = 0;
-        var usedAlgorithms = new Dictionary<WofAlgorithm, int>();
+        var usedAlgorithms = new ConcurrentDictionary<WofAlgorithm, int>();
+        int skippedLowGainCount = 0;
+        var stateLock = new object();
 
-        _journal.AppendGameLog(game.Id, $"{(decompress ? "Decompression" : "Compression")} started ({preference}, manualOverride={isManualOverride}, autoScheduled={isAutoScheduled}). Total files: {totalFiles}");
+        _journal.AppendGameLog(game.Id,
+            $"{(decompress ? "Decompression" : "Compression")} started ({preference}, media={mediaType}, cluster={clusterSize}B, workers={maxWorkers}, minGain={minSavingsPct:F0}%). Files: {totalFiles}");
 
-        await Task.Run(async () =>
-        {
-            ResourceGovernor.ApplyBackgroundAndEcoQoS();
+        var pendingFiles = files.Where(f => !journalState.CompletedFiles.Contains(f)).ToList();
 
-            foreach (var file in files)
+        await Parallel.ForEachAsync(
+            pendingFiles,
+            new ParallelOptions { MaxDegreeOfParallelism = maxWorkers, CancellationToken = ct },
+            async (file, token) =>
             {
-                ct.ThrowIfCancellationRequested();
-
-                if (journalState.CompletedFiles.Contains(file))
-                {
-                    continue;
-                }
+                ResourceGovernor.ApplyBackgroundAndEcoQoS();
 
                 GovernorStatus govNow;
                 while (true)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    govNow = _governor.Evaluate(settings, isManualOverride, watchedGameProcessNames);
+                    token.ThrowIfCancellationRequested();
+                    lock (stateLock)
+                    {
+                        govNow = _governor.Evaluate(settings, isManualOverride, watchedGameProcessNames);
+                    }
+
                     if (!govNow.ShouldPause)
                     {
                         break;
@@ -117,25 +141,26 @@ public sealed class CompressionJobRunner
                         _journal.AppendGameLog(game.Id, govNow.PauseReason);
                     }
 
-                    ReportThrottled(progress, ref lastReport, new CompressionProgress
+                    ReportThrottled(progress, ref lastReportTicks, stateLock, new CompressionProgress
                     {
                         GameId = game.Id,
                         GameTitle = game.Title,
                         CurrentFile = Path.GetFileName(file),
-                        ProcessedFiles = processedFiles,
+                        ProcessedFiles = Volatile.Read(ref processedFiles),
                         TotalFiles = totalFiles,
-                        OriginalBytesProcessed = totalOriginal,
-                        CompressedBytesResult = totalResult,
+                        OriginalBytesProcessed = Interlocked.Read(ref totalOriginal),
+                        CompressedBytesResult = Interlocked.Read(ref totalResult),
                         IsPaused = true,
                         PauseReason = govNow.PauseReason,
                         CurrentCpuPercent = govNow.AppCpuPercent,
                         CpuBudgetPercent = settings.CpuCapPercent,
                         CpuTempCelsius = govNow.CpuTempCelsius,
+                        ThermalSource = govNow.ThermalSource,
                         IsDecompressing = decompress,
                         IsAutoScheduled = isAutoScheduled
                     }, force: true);
 
-                    await Task.Delay(govNow.RecommendedDelayMs, ct).ConfigureAwait(false);
+                    await Task.Delay(govNow.RecommendedDelayMs, token).ConfigureAwait(false);
                 }
 
                 long fileLen = 0;
@@ -145,77 +170,107 @@ public sealed class CompressionJobRunner
                 }
                 catch
                 {
-                    processedFiles++;
-                    continue;
+                    Interlocked.Increment(ref processedFiles);
+                    return;
                 }
 
-                if (!decompress && SmartEstimator.ShouldSkipFile(file, fileLen, combinedSkip))
+                if (!decompress && SmartEstimator.ShouldSkipFile(file, fileLen, combinedSkip, clusterSize, settings.SkipExecutablesAndShaders))
                 {
-                    totalOriginal += fileLen;
-                    totalResult += fileLen;
-                    journalState.CompletedFiles.Add(file);
-                    processedFiles++;
-                    continue;
+                    Interlocked.Add(ref totalOriginal, fileLen);
+                    Interlocked.Add(ref totalResult, fileLen);
+                    RecordCompleted(journalState, file, stateLock, ref processedFiles, _journal);
+                    return;
                 }
 
-                WofAlgorithm chosenAlgo = SmartEstimator.RecommendAlgorithmForFile(file, fileLen, preference);
+                FileSampleMetrics? sampleMetrics = null;
+                if (!decompress && fileLen >= 256 * 1024 && minSavingsPct > 0)
+                {
+                    sampleMetrics = await SmartEstimator.ProbeFileMultiOffsetAsync(file, fileLen, token).ConfigureAwait(false);
+                    if (!SmartEstimator.IsWorthCompressing(sampleMetrics, minSavingsPct))
+                    {
+                        Interlocked.Increment(ref skippedLowGainCount);
+                        Interlocked.Add(ref totalOriginal, fileLen);
+                        Interlocked.Add(ref totalResult, fileLen);
+                        RecordCompleted(journalState, file, stateLock, ref processedFiles, _journal);
+                        return;
+                    }
+                }
+
+                WofAlgorithm chosenAlgo = SmartEstimator.RecommendAlgorithmForFile(file, fileLen, preference, sampleMetrics);
                 FileOperationResult res = decompress
-                    ? await _wof.DecompressFileAsync(file, ct).ConfigureAwait(false)
-                    : await _wof.CompressFileAsync(file, chosenAlgo, ct).ConfigureAwait(false);
+                    ? await _wof.DecompressFileAsync(file, token).ConfigureAwait(false)
+                    : await _wof.CompressFileAsync(file, chosenAlgo, token).ConfigureAwait(false);
+
+                // Post-compression worth-it check on large files to avoid negligible gain overhead
+                if (!decompress &&
+                    res.Outcome == FileCompressionOutcome.Compressed &&
+                    fileLen >= 5L * 1024 * 1024 &&
+                    minSavingsPct > 0)
+                {
+                    double actualPct = fileLen > 0 ? (double)(res.OriginalSize - res.SizeOnDisk) / fileLen * 100.0 : 0;
+                    if (actualPct < minSavingsPct * 0.5)
+                    {
+                        await _wof.DecompressFileAsync(file, token).ConfigureAwait(false);
+                        Interlocked.Increment(ref skippedLowGainCount);
+                        res = new FileOperationResult(FileCompressionOutcome.SkippedLowGain, res.OriginalSize, res.OriginalSize);
+                    }
+                }
 
                 if (!decompress && res.Outcome == FileCompressionOutcome.Compressed)
                 {
-                    usedAlgorithms[chosenAlgo] = usedAlgorithms.GetValueOrDefault(chosenAlgo) + 1;
+                    usedAlgorithms.AddOrUpdate(chosenAlgo, 1, (_, cur) => cur + 1);
                 }
 
-                totalOriginal += res.OriginalSize;
-                totalResult += res.SizeOnDisk;
-                ioWindowBytes += res.OriginalSize;
-                journalState.CompletedFiles.Add(file);
-                processedFiles++;
+                Interlocked.Add(ref totalOriginal, res.OriginalSize);
+                Interlocked.Add(ref totalResult, res.SizeOnDisk);
+                RecordCompleted(journalState, file, stateLock, ref processedFiles, _journal);
 
-                if (processedFiles % 25 == 0)
+                // Disk I/O throttling
+                if (settings.IoLimitMbPerSec > 0 && res.OriginalSize > 0)
                 {
-                    _journal.SaveJournal(journalState);
-                }
-
-                if (settings.IoLimitMbPerSec > 0 && ioWindowBytes > 0)
-                {
-                    double targetSeconds = ioWindowBytes / (settings.IoLimitMbPerSec * 1024.0 * 1024.0);
-                    double elapsedSeconds = ioWindowStart.Elapsed.TotalSeconds;
-                    if (targetSeconds > elapsedSeconds)
+                    int ioSleepMs = 0;
+                    lock (stateLock)
                     {
-                        int ioSleepMs = (int)Math.Clamp((targetSeconds - elapsedSeconds) * 1000.0, 5, 500);
-                        await Task.Delay(ioSleepMs, ct).ConfigureAwait(false);
+                        ioWindowBytes += res.OriginalSize;
+                        double targetSeconds = ioWindowBytes / (settings.IoLimitMbPerSec * 1024.0 * 1024.0);
+                        double elapsedSeconds = ioWindowStart.Elapsed.TotalSeconds;
+                        if (targetSeconds > elapsedSeconds)
+                        {
+                            ioSleepMs = (int)Math.Clamp((targetSeconds - elapsedSeconds) * 1000.0, 5, 500);
+                        }
+                        if (ioWindowStart.Elapsed.TotalSeconds >= 2.0)
+                        {
+                            ioWindowStart.Restart();
+                            ioWindowBytes = 0;
+                        }
                     }
 
-                    if (ioWindowStart.Elapsed.TotalSeconds >= 2.0)
+                    if (ioSleepMs > 0)
                     {
-                        ioWindowStart.Restart();
-                        ioWindowBytes = 0;
+                        await Task.Delay(ioSleepMs, token).ConfigureAwait(false);
                     }
                 }
 
-                ReportThrottled(progress, ref lastReport, new CompressionProgress
+                ReportThrottled(progress, ref lastReportTicks, stateLock, new CompressionProgress
                 {
                     GameId = game.Id,
                     GameTitle = game.Title,
                     CurrentFile = Path.GetFileName(file),
-                    ProcessedFiles = processedFiles,
+                    ProcessedFiles = Volatile.Read(ref processedFiles),
                     TotalFiles = totalFiles,
-                    OriginalBytesProcessed = totalOriginal,
-                    CompressedBytesResult = totalResult,
+                    OriginalBytesProcessed = Interlocked.Read(ref totalOriginal),
+                    CompressedBytesResult = Interlocked.Read(ref totalResult),
                     IsPaused = false,
                     CurrentCpuPercent = govNow.AppCpuPercent,
                     CpuBudgetPercent = settings.CpuCapPercent,
                     CpuTempCelsius = govNow.CpuTempCelsius,
+                    ThermalSource = govNow.ThermalSource,
                     IsDecompressing = decompress,
                     IsAutoScheduled = isAutoScheduled
                 });
 
-                await Task.Delay(govNow.RecommendedDelayMs, ct).ConfigureAwait(false);
-            }
-        }, ct).ConfigureAwait(false);
+                await Task.Delay(govNow.RecommendedDelayMs, token).ConfigureAwait(false);
+            }).ConfigureAwait(false);
 
         _journal.ClearJournal(game.Id);
         long saved = Math.Max(0, totalOriginal - totalResult);
@@ -228,7 +283,23 @@ public sealed class CompressionJobRunner
             _calibration.RecordActualVsProjected(dominantAlgo, game.ProjectedSavingsBytes, saved);
         }
 
-        _journal.AppendGameLog(game.Id, $"{(decompress ? "Decompression" : "Compression")} completed. Processed {processedFiles}/{totalFiles} files. Saved: {saved} bytes.");
+        if (decompress)
+        {
+            _manifestStore.ClearManifest(game.Id);
+            game.ActualSavedBytes = 0;
+            game.CompressedCoveragePercent = 0;
+        }
+        else
+        {
+            _manifestStore.SavePostCompressionManifest(game.Id, game.InstallPath);
+            var audit = await CompressionAudit.AuditGameAsync(game.InstallPath, ct).ConfigureAwait(false);
+            game.ActualSavedBytes = audit.SpaceSavedBytes;
+            game.CompressedCoveragePercent = audit.CoveragePercent;
+            game.HasLegacyNtfsCompression = audit.LegacyCompressedFiles > 0;
+        }
+
+        _journal.AppendGameLog(game.Id,
+            $"{(decompress ? "Decompression" : "Compression")} completed. Processed {processedFiles}/{totalFiles} files, skippedLowGain={skippedLowGainCount}. Saved: {saved} bytes.");
 
         _history.AppendEntry(game.Id, new GameHistoryEntry
         {
@@ -243,22 +314,50 @@ public sealed class CompressionJobRunner
         game.LastCompressedUtc = DateTime.UtcNow;
         game.NeedsRecompression = false;
         game.VerifyResetDetected = false;
+        game.OfflineChangedFilesCount = 0;
         if (!decompress && totalResult > 0)
         {
             game.CompressedSizeBytes = totalResult;
         }
     }
 
+    private static void RecordCompleted(
+        JournalState state,
+        string file,
+        object stateLock,
+        ref int processedFiles,
+        OperationJournal journal)
+    {
+        lock (stateLock)
+        {
+            state.CompletedFiles.Add(file);
+            processedFiles++;
+            if (processedFiles % 25 == 0)
+            {
+                journal.SaveJournal(state);
+            }
+        }
+    }
+
     private static void ReportThrottled(
         IProgress<CompressionProgress> progress,
-        ref DateTime lastReport,
+        ref long lastReportTicks,
+        object stateLock,
         CompressionProgress value,
         bool force = false)
     {
-        var now = DateTime.UtcNow;
-        if (force || (now - lastReport).TotalMilliseconds >= 150)
+        long nowTicks = DateTime.UtcNow.Ticks;
+        bool shouldSend = false;
+        lock (stateLock)
         {
-            lastReport = now;
+            if (force || (nowTicks - lastReportTicks) >= TimeSpan.FromMilliseconds(150).Ticks)
+            {
+                lastReportTicks = nowTicks;
+                shouldSend = true;
+            }
+        }
+        if (shouldSend)
+        {
             progress.Report(value);
         }
     }

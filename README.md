@@ -11,13 +11,12 @@ Made by **Mad Scientist** ([tbailey639](https://github.com/tbailey639)).
 ## What it does
 
 - Uses the Win32 Windows Overlay Filter API (`DeviceIoControl`) directly in-process instead of spawning `compact.exe` for every file. Supports `XPRESS4K`, `XPRESS8K`, `XPRESS16K`, and `LZX`.
-- `Auto` mode picks `XPRESS4K` for executables, DLLs, shaders, configs, and files under 2 MB, `XPRESS8K` for medium files, and `LZX` for files 50 MB and larger. You can override this globally or per game.
-- Keeps background compression quiet by running workers at background CPU/I/O priority with Windows EcoQoS (`1-2` workers), a configurable CPU budget watchdog, disk I/O throttling (`MB/s`), and auto-pause triggers for games, fullscreen apps, battery power, high CPU temps, and Windows Update.
-- Scans Steam, Epic, GOG, Ubisoft, EA, Battle.net, Xbox/Game Pass (`Unsupported` protected folders), and custom folders.
-- Excludes DirectStorage titles by default and flags untested anti-cheat games until you have compressed and benchmarked them cleanly.
-- Estimates space savings before compressing using 64 KB file samples via Windows `cabinet.dll` XPRESS compression and adjusts projections from past runs.
-- Includes a before/after read benchmark (plus optional `PresentMon.exe` 1% and 0.1% low FPS parsing), a folder watcher that spots launcher verify resets or patches, crash-safe resume journals, per-game logs, and diagnostics zip export.
-- Follows Windows 10/11 system light, dark, and high-contrast themes with system tray minimization and an optional Desktop shortcut.
+- `Auto` mode picks `XPRESS4K` for executables, DLLs, shaders, configs, and files under 2 MB, `XPRESS8K` for medium files, and `LZX` for non-system language packs or large files where `LZX` gains at least 5% more than `XPRESS`.
+- Pre-screens large files across multiple offsets for high Shannon entropy, packed signatures (Zstd, LZ4, Bink, Vorbis/Opus), cluster boundaries, and a configurable minimum savings cutoff (default 8% on SSD, 5% on HDD) to avoid wasted SSD writes.
+- Auto-detects SSD vs. HDD drives, uses 1 sequential worker on HDD or up to 2 workers on SSDs when CPU budget permits, and upgrades legacy NTFS LZNT1 files to WOF.
+- Keeps background compression quiet with background CPU/I/O priority, Windows EcoQoS, a CPU watchdog, disk I/O throttling (`MB/s`), and auto-pause triggers for games, fullscreen apps, battery power, CPU temperatures, and Windows Update.
+- Scans Steam, Epic, GOG, Ubisoft, EA, Battle.net, Xbox/Game Pass (`Unsupported` protected folders), and custom folders, excluding DirectStorage titles by default and relaxing anti-cheat warnings per game once cleanly benchmarked.
+- Includes search, status filters, sorting, per-extension file inspection, WOF coverage audits, offline patch/verify manifest checks, cold-launch and read benchmarks, crash-safe resume journals, per-game logs, GitHub update checks, and tray minimization.
 
 ## Requirements
 
@@ -38,10 +37,10 @@ dotnet run --project KillaByte.App/KillaByte.App.csproj --configuration Release
 dotnet test --configuration Release
 ```
 
-Publish a standalone v1.0 single-file executable:
+Publish a standalone v1.1 single-file executable:
 
 ```powershell
-dotnet publish KillaByte.App/KillaByte.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o dist/KillaByte-v1.0-win-x64
+dotnet publish KillaByte.App/KillaByte.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o dist/KillaByte-v1.1-win-x64
 ```
 
 ## Verification

@@ -39,12 +39,28 @@ public sealed class TrayIconManager : IDisposable
         _notifyIcon.Visible = true;
         if (showNotification)
         {
-            _notifyIcon.ShowBalloonTip(
-                2500,
-                "KillaByte is running in the tray",
-                "Background compression and idle scheduling remain active. Double-click the tray icon to reopen.",
-                System.Windows.Forms.ToolTipIcon.Info);
+            NotifyInfo("KillaByte is running in the tray",
+                "Background compression and idle scheduling remain active. Double-click to reopen.");
         }
+    }
+
+    public void UpdateTooltip(string text)
+    {
+        // NotifyIcon.Text max length is 127 characters on modern Windows; stay safe at 63
+        var clean = string.IsNullOrWhiteSpace(text) ? "KillaByte" : text;
+        _notifyIcon.Text = clean.Length > 63 ? clean[..63] : clean;
+    }
+
+    public void NotifyInfo(string title, string message)
+    {
+        try
+        {
+            if (_notifyIcon.Visible)
+            {
+                _notifyIcon.ShowBalloonTip(2500, title, message, System.Windows.Forms.ToolTipIcon.Info);
+            }
+        }
+        catch { }
     }
 
     public void HideTrayIcon() => _notifyIcon.Visible = false;

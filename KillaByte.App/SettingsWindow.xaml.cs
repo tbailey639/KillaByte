@@ -15,6 +15,10 @@ public partial class SettingsWindow : Window
         CpuCapSlider.Value = settings.CpuCapPercent;
         IoLimitSlider.Value = settings.IoLimitMbPerSec;
         MaxTempSlider.Value = settings.MaxTemperatureCelsius;
+        MinSavingsSsdSlider.Value = settings.MinSavingsPercentSsd;
+        AutoTuneDriveCheck.IsChecked = settings.AutoTuneForDriveType;
+        SkipExesShadersCheck.IsChecked = settings.SkipExecutablesAndShaders;
+
         ScheduleCombo.ItemsSource = Enum.GetValues<ScheduleMode>();
         ScheduleCombo.SelectedItem = settings.Schedule;
         AlgorithmCombo.ItemsSource = Enum.GetValues<CompressionPreference>();
@@ -37,6 +41,10 @@ public partial class SettingsWindow : Window
         _settings.CpuCapPercent = CpuCapSlider.Value;
         _settings.IoLimitMbPerSec = IoLimitSlider.Value;
         _settings.MaxTemperatureCelsius = MaxTempSlider.Value;
+        _settings.MinSavingsPercentSsd = MinSavingsSsdSlider.Value;
+        _settings.AutoTuneForDriveType = AutoTuneDriveCheck.IsChecked == true;
+        _settings.SkipExecutablesAndShaders = SkipExesShadersCheck.IsChecked == true;
+
         if (ScheduleCombo.SelectedItem is ScheduleMode sched)
         {
             _settings.Schedule = sched;

@@ -15,6 +15,7 @@ public enum FileCompressionOutcome
     SkippedReparsePoint,
     SkippedSparseOrCloudFile,
     SkippedHardLinked,
+    SkippedLowGain,
     SkippedInUse,
     SkippedPermissionDenied,
     Failed
@@ -191,6 +192,12 @@ public sealed class WofEngine
                 FileCompressionOutcome.AlreadyInTargetState,
                 originalSize,
                 GetCompressedSizeOnDisk(filePath));
+        }
+
+        // Convert legacy NTFS LZNT1 (compact /c) to uncompressed before applying faster WOF
+        if (fi.Attributes.HasFlag(FileAttributes.Compressed))
+        {
+            TryClearLegacyNtfsCompression(extPath);
         }
 
         bool wasReadOnly = fi.Attributes.HasFlag(FileAttributes.ReadOnly);
@@ -407,11 +414,37 @@ public sealed class WofEngine
                 {
                     fi.Attributes |= FileAttributes.ReadOnly;
                 }
-                catch
-                {
-                    // Best effort restore
-                }
+                catch { }
             }
         }
+    }
+
+    private static void TryClearLegacyNtfsCompression(string extPath)
+    {
+        try
+        {
+            using var handle = WofNative.CreateFileW(
+                extPath,
+                WofNative.GENERIC_READ | WofNative.GENERIC_WRITE,
+                WofNative.FILE_SHARE_READ,
+                IntPtr.Zero,
+                WofNative.OPEN_EXISTING,
+                WofNative.FILE_FLAG_BACKUP_SEMANTICS,
+                IntPtr.Zero);
+
+            if (handle.IsInvalid) return;
+
+            IntPtr buf = Marshal.AllocHGlobal(sizeof(ushort));
+            try
+            {
+                Marshal.WriteInt16(buf, (short)WofNative.COMPRESSION_FORMAT_NONE);
+                WofNative.DeviceIoControl(handle, WofNative.FSCTL_SET_COMPRESSION, buf, sizeof(ushort), IntPtr.Zero, 0, out _, IntPtr.Zero);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
+        catch { }
     }
 }

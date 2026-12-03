@@ -72,6 +72,68 @@ public static class BenchmarkRunner
         return new BenchmarkResult(mbPerSec, avgLatencyMs, cpuPct, files.Count);
     }
 
+    public static async Task<(double LaunchSeconds, bool Responded, BenchmarkResult? PresentMon)> RunLaunchBenchmarkAsync(
+        string gameFolder,
+        int captureSeconds,
+        CancellationToken ct)
+    {
+        var exe = Directory.EnumerateFiles(gameFolder, "*.exe", new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true })
+            .FirstOrDefault(f => !Path.GetFileName(f).Contains("unins", StringComparison.OrdinalIgnoreCase) &&
+                                 !Path.GetFileName(f).Contains("crash", StringComparison.OrdinalIgnoreCase) &&
+                                 !Path.GetFileName(f).Contains("redist", StringComparison.OrdinalIgnoreCase));
+
+        if (exe is null)
+        {
+            return (0, false, null);
+        }
+
+        var sw = Stopwatch.StartNew();
+        using var proc = Process.Start(new ProcessStartInfo(exe)
+        {
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? gameFolder,
+            UseShellExecute = true
+        });
+
+        if (proc is null) return (0, false, null);
+
+        try
+        {
+            while (!proc.HasExited && sw.Elapsed.TotalSeconds < 12)
+            {
+                ct.ThrowIfCancellationRequested();
+                proc.Refresh();
+                if (proc.MainWindowHandle != IntPtr.Zero && proc.Responding)
+                {
+                    break;
+                }
+                await Task.Delay(150, ct).ConfigureAwait(false);
+            }
+
+            sw.Stop();
+            bool ok = !proc.HasExited && proc.Responding;
+            BenchmarkResult? pm = null;
+            if (ok && captureSeconds > 0)
+            {
+                pm = await TryCapturePresentMonAsync(proc.ProcessName, captureSeconds, ct).ConfigureAwait(false);
+            }
+
+            return (sw.Elapsed.TotalSeconds, ok, pm);
+        }
+        finally
+        {
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.CloseMainWindow();
+                    await Task.Delay(400, CancellationToken.None).ConfigureAwait(false);
+                    if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+                }
+            }
+            catch { }
+        }
+    }
+
     public static async Task<BenchmarkResult?> TryCapturePresentMonAsync(string processName, int durationSeconds, CancellationToken ct)
     {
         var presentMonPath = FindPresentMonExecutable();

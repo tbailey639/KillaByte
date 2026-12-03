@@ -17,9 +17,17 @@ public sealed class GameRowViewModel
 {
     public required GameInfo Model { get; init; }
     public string Title => Model.Title;
-    public string LauncherDisplay => Model.AlgorithmOverride.HasValue
-        ? $"{Model.Launcher} · Pin: {Model.AlgorithmOverride}"
-        : Model.Launcher.ToString();
+
+    public string LauncherDisplay
+    {
+        get
+        {
+            var media = Model.DriveMedia != DriveMediaType.Unknown ? $" · {Model.DriveMedia}" : "";
+            var pin = Model.AlgorithmOverride.HasValue ? $" · Pin: {Model.AlgorithmOverride}" : "";
+            return $"{Model.Launcher}{media}{pin}";
+        }
+    }
+
     public string SizeDisplay => FormatBytes(Model.SizeBytes);
 
     public string ProjectedSavingDisplay
@@ -28,7 +36,12 @@ public sealed class GameRowViewModel
         {
             if (Model.Safety == SafetyStatus.Unsupported) return "—";
             if (Model.IsExcluded) return "Excluded";
-            if (Model.IsAlreadyCompressed) return "Compressed";
+            if (Model.IsAlreadyCompressed)
+            {
+                return Model.ActualSavedBytes > 0
+                    ? $"Saved {FormatBytes(Model.ActualSavedBytes)}"
+                    : "Compressed";
+            }
             return $"~{FormatBytes(Model.ProjectedSavingsBytes)}";
         }
     }
@@ -63,6 +76,8 @@ public sealed class GameRowViewModel
             if (Model.IsExcluded) return "Excluded by user";
             return Model.Safety switch
             {
+                SafetyStatus.Safe when Model.OfflineChangedFilesCount > 0 =>
+                    $"{Model.OfflineChangedFilesCount} files changed since compression",
                 SafetyStatus.Safe when Model.NeedsRecompression => "Patch/Verify detected · Recompress suggested",
                 SafetyStatus.Safe when Model.HasRegression => "Benchmark regression detected · Consider Undo",
                 SafetyStatus.Safe when Model.IsAlreadyCompressed => $"Safe · Compressed ({Model.CurrentAlgorithm})",
@@ -98,11 +113,13 @@ public sealed class GameRowViewModel
 
 public partial class MainWindow : Window
 {
+    private readonly List<GameRowViewModel> _allGames = [];
     private readonly ObservableCollection<GameRowViewModel> _games = [];
     private readonly OperationJournal _journal = new();
     private readonly SettingsStore _settingsStore = new();
     private readonly GameHistoryStore _historyStore = new();
     private readonly CalibrationStore _calibrationStore = new();
+    private readonly GameManifestStore _manifestStore = new();
     private readonly CompatibilityDatabase _compatDb = new();
     private readonly GameScanner _scanner = new();
     private readonly UpdateWatcher _updateWatcher = new();
@@ -117,17 +134,24 @@ public partial class MainWindow : Window
     private bool _inSafeMode;
     private bool _isMinimized;
     private bool _allowExit;
+    private bool _initializingFilters = true;
 
     public MainWindow()
     {
         InitializeComponent();
         _settings = _settingsStore.Load();
-        _runner = new CompressionJobRunner(_journal, _historyStore, _calibrationStore);
+        _runner = new CompressionJobRunner(_journal, _historyStore, _calibrationStore, _manifestStore);
         _autoScheduler = new AutoScheduler(_runner, _historyStore, _journal);
         _trayManager = new TrayIconManager(
             onOpenRequested: () => Dispatcher.Invoke(RestoreFromTray),
             onExitRequested: () => Dispatcher.Invoke(ExitFromTray));
         GamesListView.ItemsSource = _games;
+
+        FilterCombo.ItemsSource = new[] { "All Games", "Safe Only", "Compressed", "Not Recommended", "Needs Recompression", "Excluded" };
+        FilterCombo.SelectedIndex = 0;
+        SortCombo.ItemsSource = new[] { "Sort: Name", "Sort: Size", "Sort: Est. Saving", "Sort: Space Saved" };
+        SortCombo.SelectedIndex = 0;
+        _initializingFilters = false;
 
         if (_settings.HasCompletedFirstRun)
         {
@@ -147,7 +171,8 @@ public partial class MainWindow : Window
         {
             Dispatcher.InvokeAsync(() =>
             {
-                GamesListView.Items.Refresh();
+                ApplyFilters();
+                _trayManager.NotifyInfo("Patch / Verify Detected", $"{game.Title}: {Path.GetFileName(changedFile)} modified.");
                 ShowInlineMessage($"Game update or launcher 'verify files' modified uncompressed files in {game.Title} ({Path.GetFileName(changedFile)}). Recompression suggested.");
             });
         };
@@ -157,7 +182,6 @@ public partial class MainWindow : Window
         _idleTimer.Start();
 
         StateChanged += (_, _) => _isMinimized = WindowState == WindowState.Minimized;
-
         Closing += MainWindow_Closing;
 
         Closed += (_, _) =>
@@ -187,6 +211,63 @@ public partial class MainWindow : Window
         LiveStatusText.Text = $"{sched} · Budget: {_settings.CpuCapPercent:F0}% · Temp: {temp}";
     }
 
+    private void UpdateSummaryStrip()
+    {
+        long totalSaved = _allGames.Sum(g => Math.Max(0, g.Model.ActualSavedBytes));
+        int compressedCount = _allGames.Count(g => g.Model.IsAlreadyCompressed);
+        var volumes = VolumeInspector.GetFixedNtfsVolumes()
+            .Select(v => $"{v.Root.TrimEnd('\\')} {GameRowViewModel.FormatBytes(v.FreeBytes)} free ({v.MediaType})");
+
+        SummaryStripText.Text = $"Total Saved: {GameRowViewModel.FormatBytes(totalSaved)} across {compressedCount} games · {string.Join(" | ", volumes)}";
+    }
+
+    private void FilterChanged(object sender, EventArgs e)
+    {
+        if (!_initializingFilters)
+        {
+            ApplyFilters();
+        }
+    }
+
+    private void ApplyFilters()
+    {
+        var query = SearchBox?.Text?.Trim() ?? string.Empty;
+        var filter = FilterCombo?.SelectedItem as string ?? "All Games";
+        var sort = SortCombo?.SelectedItem as string ?? "Sort: Name";
+
+        IEnumerable<GameRowViewModel> filtered = _allGames;
+
+        if (!string.IsNullOrEmpty(query))
+        {
+            filtered = filtered.Where(g => g.Title.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        filtered = filter switch
+        {
+            "Safe Only" => filtered.Where(g => g.Model.Safety == SafetyStatus.Safe && !g.Model.IsExcluded),
+            "Compressed" => filtered.Where(g => g.Model.IsAlreadyCompressed),
+            "Not Recommended" => filtered.Where(g => g.Model.Safety == SafetyStatus.NotRecommended),
+            "Needs Recompression" => filtered.Where(g => g.Model.NeedsRecompression),
+            "Excluded" => filtered.Where(g => g.Model.IsExcluded),
+            _ => filtered
+        };
+
+        filtered = sort switch
+        {
+            "Sort: Size" => filtered.OrderByDescending(g => g.Model.SizeBytes),
+            "Sort: Est. Saving" => filtered.OrderByDescending(g => g.Model.ProjectedSavingsBytes),
+            "Sort: Space Saved" => filtered.OrderByDescending(g => g.Model.ActualSavedBytes),
+            _ => filtered.OrderBy(g => g.Title)
+        };
+
+        _games.Clear();
+        foreach (var row in filtered)
+        {
+            _games.Add(row);
+        }
+        UpdateSummaryStrip();
+    }
+
     private async Task TryAutoScheduleTickAsync()
     {
         if (!_isMinimized && _activeCts is null)
@@ -194,7 +275,7 @@ public partial class MainWindow : Window
             UpdateIdleStatusBar();
         }
 
-        if (_inSafeMode || _settings.Schedule != ScheduleMode.IdleOnly || _activeCts is not null || _games.Count == 0)
+        if (_inSafeMode || _settings.Schedule != ScheduleMode.IdleOnly || _activeCts is not null || _allGames.Count == 0)
         {
             return;
         }
@@ -206,7 +287,7 @@ public partial class MainWindow : Window
         try
         {
             var processed = await _autoScheduler.TryRunNextIdleGameAsync(
-                _games.Select(x => x.Model).ToList(),
+                _allGames.Select(x => x.Model).ToList(),
                 _settings,
                 _inSafeMode,
                 progress,
@@ -215,11 +296,13 @@ public partial class MainWindow : Window
 
             if (processed is not null)
             {
-                _updateWatcher.WatchGames(_games.Select(x => x.Model));
-                GamesListView.Items.Refresh();
-                ProgressTitleText.Text = processed.HasRegression
+                _updateWatcher.WatchGames(_allGames.Select(x => x.Model));
+                ApplyFilters();
+                var summary = processed.HasRegression
                     ? $"Auto-rolled back {processed.Title} due to benchmark regression"
-                    : $"Auto-compressed {processed.Title}";
+                    : $"Auto-compressed {processed.Title} (saved {GameRowViewModel.FormatBytes(processed.ActualSavedBytes)})";
+                ProgressTitleText.Text = summary;
+                _trayManager.NotifyInfo("KillaByte Idle Compression", summary);
                 UpdateIdleStatusBar();
             }
         }
@@ -236,6 +319,7 @@ public partial class MainWindow : Window
             _activeCts.Dispose();
             _activeCts = null;
             CancelJobButton.IsEnabled = false;
+            _trayManager.UpdateTooltip("KillaByte - Background Game Compression");
         }
     }
 
@@ -248,40 +332,54 @@ public partial class MainWindow : Window
         try
         {
             var found = await Task.Run(() =>
-                _scanner.ScanAllLibraries(_settings.CustomLibraryPaths, _compatDb, _historyStore, _settings));
+                _scanner.ScanAllLibraries(_settings.CustomLibraryPaths, _compatDb, _historyStore, _settings, _manifestStore));
             _watchedGameExes = await Task.Run(() => GameScanner.CollectGameExecutableNames(found));
 
-            _games.Clear();
+            _allGames.Clear();
             foreach (var g in found.OrderBy(x => x.Title))
             {
-                _games.Add(new GameRowViewModel { Model = g });
+                _allGames.Add(new GameRowViewModel { Model = g });
             }
 
             _updateWatcher.WatchGames(found);
+            ApplyFilters();
 
             await Task.Run(async () =>
             {
-                foreach (var row in _games.ToList())
+                foreach (var row in _allGames.ToList())
                 {
                     if (row.Model.Safety == SafetyStatus.Unsupported) continue;
                     _settings.PerFolderSkipLists.TryGetValue(row.Model.InstallPath, out var folderSkip);
                     var combined = _settings.ExtraSkipExtensions.Concat(folderSkip ?? []).ToList();
                     var pref = row.Model.AlgorithmOverride ?? _settings.PreferredAlgorithm;
+                    double minPct = _settings.AutoTuneForDriveType && row.Model.DriveMedia == DriveMediaType.Hdd
+                        ? _settings.MinSavingsPercentHdd
+                        : _settings.MinSavingsPercentSsd;
+
                     var est = await SmartEstimator.EstimateGameSavingsAsync(
                         row.Model.InstallPath,
                         pref,
                         combined,
                         CancellationToken.None,
-                        _calibrationStore);
+                        _calibrationStore,
+                        minPct,
+                        _settings.SkipExecutablesAndShaders);
 
                     row.Model.SizeBytes = est.TotalSizeBytes;
                     row.Model.ProjectedSavingsBytes = est.ProjectedSavingsBytes;
                     row.Model.ProjectedLzxSavingsBytes = est.ProjectedLzxSavingsBytes;
+
+                    if (row.Model.IsAlreadyCompressed)
+                    {
+                        var audit = await CompressionAudit.AuditGameAsync(row.Model.InstallPath, CancellationToken.None);
+                        row.Model.ActualSavedBytes = audit.SpaceSavedBytes;
+                        row.Model.CompressedCoveragePercent = audit.CoveragePercent;
+                    }
                 }
             });
 
-            GamesListView.Items.Refresh();
-            ProgressTitleText.Text = $"{Strings.ReadyStatus} · {_games.Count} games found";
+            ApplyFilters();
+            ProgressTitleText.Text = $"{Strings.ReadyStatus} · {_allGames.Count} games found";
             UpdateIdleStatusBar();
         }
         catch (Exception ex)
@@ -298,9 +396,11 @@ public partial class MainWindow : Window
 
     private Progress<CompressionProgress> CreateProgressReporter() => new(p =>
     {
+        double pct = p.TotalFiles > 0 ? (double)p.ProcessedFiles / p.TotalFiles * 100.0 : 0;
+        _trayManager.UpdateTooltip($"KillaByte - {p.GameTitle} ({pct:F0}%)");
+
         if (_isMinimized) return;
 
-        double pct = p.TotalFiles > 0 ? (double)p.ProcessedFiles / p.TotalFiles * 100.0 : 0;
         JobProgressBar.Value = pct;
         var modeTag = p.IsAutoScheduled ? "[Auto] " : "";
         ProgressTitleText.Text = $"{modeTag}{(p.IsDecompressing ? "Decompressing" : "Compressing")} {p.GameTitle}: {p.CurrentFile}";
@@ -339,6 +439,70 @@ public partial class MainWindow : Window
             }
 
             await ScanLibrariesAsync();
+        }
+    }
+
+    private async void CompressAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeCts is not null)
+        {
+            ShowInlineMessage("Another compression or decompression job is already running.");
+            return;
+        }
+
+        var targets = _allGames
+            .Select(r => r.Model)
+            .Where(g => g.Safety == SafetyStatus.Safe && !g.IsExcluded && (!g.IsAlreadyCompressed || g.NeedsRecompression))
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            ShowInlineMessage("No uncompressed Safe games are waiting in the queue.");
+            return;
+        }
+
+        _activeCts = new CancellationTokenSource();
+        CancelJobButton.IsEnabled = true;
+        var progress = CreateProgressReporter();
+        int completed = 0;
+
+        try
+        {
+            foreach (var game in targets)
+            {
+                if (WofEngine.RequiresElevationForFolder(game.InstallPath))
+                {
+                    continue;
+                }
+
+                var pref = game.AlgorithmOverride ?? _settings.PreferredAlgorithm;
+                await _runner.RunGameJobAsync(
+                    game, false, pref, _settings, progress, _activeCts.Token,
+                    isManualOverride: true, isAutoScheduled: false, watchedGameProcessNames: _watchedGameExes);
+                completed++;
+                ApplyFilters();
+            }
+
+            _updateWatcher.WatchGames(_allGames.Select(x => x.Model));
+            ProgressTitleText.Text = $"Batch finished · Compressed {completed} Safe game(s)";
+            _trayManager.NotifyInfo("Batch Complete", $"Compressed {completed} Safe game(s).");
+            UpdateIdleStatusBar();
+        }
+        catch (OperationCanceledException)
+        {
+            ProgressTitleText.Text = "Batch cancelled (progress saved for resume)";
+            UpdateIdleStatusBar();
+        }
+        catch (Exception ex)
+        {
+            ShowInlineMessage($"Batch stopped: {ex.Message}");
+        }
+        finally
+        {
+            _activeCts.Dispose();
+            _activeCts = null;
+            CancelJobButton.IsEnabled = false;
+            _trayManager.UpdateTooltip("KillaByte - Background Game Compression");
         }
     }
 
@@ -422,8 +586,8 @@ public partial class MainWindow : Window
                 watchedGameProcessNames: _watchedGameExes);
 
             GameScanner.ClassifyGameSafety(row.Model, _historyStore);
-            _updateWatcher.WatchGames(_games.Select(x => x.Model));
-            GamesListView.Items.Refresh();
+            _updateWatcher.WatchGames(_allGames.Select(x => x.Model));
+            ApplyFilters();
             ProgressTitleText.Text = $"{(decompress ? "Decompressed" : "Compressed")} {row.Title}";
             UpdateIdleStatusBar();
         }
@@ -441,13 +605,14 @@ public partial class MainWindow : Window
             _activeCts.Dispose();
             _activeCts = null;
             CancelJobButton.IsEnabled = false;
+            _trayManager.UpdateTooltip("KillaByte - Background Game Compression");
         }
     }
 
     private async void Options_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: GameRowViewModel row }) return;
-        var win = new GameOverrideWindow(row.Model) { Owner = this };
+        var win = new GameOverrideWindow(row.Model, _settings) { Owner = this };
         if (win.ShowDialog() == true)
         {
             row.Model.IsExcluded = win.Excluded;
@@ -457,14 +622,25 @@ public partial class MainWindow : Window
                 Excluded = win.Excluded,
                 AlgorithmOverride = win.AlgorithmOverride
             };
+
+            if (win.FolderSkipExtensions.Count > 0)
+            {
+                _settings.PerFolderSkipLists[row.Model.InstallPath] = win.FolderSkipExtensions;
+            }
+            else
+            {
+                _settings.PerFolderSkipLists.Remove(row.Model.InstallPath);
+            }
+
             _settingsStore.Save(_settings);
 
             var pref = row.Model.AlgorithmOverride ?? _settings.PreferredAlgorithm;
+            var combined = _settings.ExtraSkipExtensions.Concat(win.FolderSkipExtensions).ToList();
             var est = await SmartEstimator.EstimateGameSavingsAsync(
-                row.Model.InstallPath, pref, _settings.ExtraSkipExtensions, CancellationToken.None, _calibrationStore);
+                row.Model.InstallPath, pref, combined, CancellationToken.None, _calibrationStore);
             row.Model.ProjectedSavingsBytes = est.ProjectedSavingsBytes;
             row.Model.ProjectedLzxSavingsBytes = est.ProjectedLzxSavingsBytes;
-            GamesListView.Items.Refresh();
+            ApplyFilters();
         }
     }
 
@@ -501,7 +677,7 @@ public partial class MainWindow : Window
         });
 
         GameScanner.ClassifyGameSafety(row.Model, _historyStore);
-        GamesListView.Items.Refresh();
+        ApplyFilters();
         _journal.AppendGameLog(row.Model.Id, msg);
         ShowInlineMessage(msg);
         ProgressTitleText.Text = Strings.ReadyStatus;
@@ -520,7 +696,7 @@ public partial class MainWindow : Window
         var lines = entries
             .OrderByDescending(x => x.TimestampUtc)
             .Take(10)
-            .Select(x => $"{x.TimestampUtc.ToLocalTime():g} | {x.Action} | {x.Algorithm?.ToString() ?? "—"} | Saved: {GameRowViewModel.FormatBytes(x.SpaceSavedBytes)} {(x.BenchmarkNotes is not null ? $"| {x.BenchmarkNotes}" : "")}");
+            .Select(x => $"{x.TimestampUtc.ToLocalTime():g} | {x.Action} | {x.Algorithm?.ToString() ?? "-"} | Saved: {GameRowViewModel.FormatBytes(x.SpaceSavedBytes)} {(x.BenchmarkNotes is not null ? $"| {x.BenchmarkNotes}" : "")}");
 
         MessageBox.Show(string.Join(Environment.NewLine, lines), $"History - {row.Title}", MessageBoxButton.OK, MessageBoxImage.Information);
     }
@@ -551,6 +727,36 @@ public partial class MainWindow : Window
         {
             _journal.ExportDiagnosticsBundle(dialog.FileName);
             ShowInlineMessage($"Diagnostics exported to {dialog.FileName}");
+        }
+    }
+
+    private async void UpdatesButton_Click(object sender, RoutedEventArgs e)
+    {
+        UpdatesButton.IsEnabled = false;
+        try
+        {
+            var info = await AppUpdateChecker.CheckForUpdatesAsync("1.1.0", CancellationToken.None);
+            if (info.UpdateAvailable)
+            {
+                var open = MessageBox.Show(
+                    $"KillaByte {info.LatestTag} is available (current: v{info.CurrentVersion}).\n\nOpen the release page on GitHub?",
+                    "Update Available",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (open == MessageBoxResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo(info.ReleaseUrl) { UseShellExecute = true });
+                }
+            }
+            else
+            {
+                ShowInlineMessage($"KillaByte v{info.CurrentVersion} is up to date (latest tag: {info.LatestTag}).");
+            }
+        }
+        finally
+        {
+            UpdatesButton.IsEnabled = true;
         }
     }
 

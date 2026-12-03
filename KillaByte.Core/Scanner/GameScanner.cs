@@ -39,7 +39,8 @@ public sealed partial class GameScanner
         IEnumerable<string>? customFolders = null,
         CompatibilityDatabase? compatDb = null,
         GameHistoryStore? historyStore = null,
-        AppSettings? settings = null)
+        AppSettings? settings = null,
+        GameManifestStore? manifestStore = null)
     {
         var games = new List<GameInfo>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -59,7 +60,9 @@ public sealed partial class GameScanner
         AddUnique(ScanEpic());
         AddUnique(ScanGogFromRegistry());
         AddUnique(ScanUbisoftFromRegistry());
-        AddUnique(ScanAdditionalLaunchers());
+        AddUnique(ScanEaFromRegistry());
+        AddUnique(ScanBattleNetFromRegistry());
+        AddUnique(ScanAdditionalLaunchersAndXbox());
 
         if (customFolders is not null)
         {
@@ -73,24 +76,26 @@ public sealed partial class GameScanner
                 if (seenPaths.Add(folder))
                 {
                     var name = new DirectoryInfo(folder).Name;
-                    var info = new GameInfo
+                    games.Add(new GameInfo
                     {
                         Id = $"manual:{folder.ToLowerInvariant()}",
                         Title = name,
                         InstallPath = folder,
                         Launcher = LauncherType.Manual
-                    };
-                    ClassifyGameSafety(info, historyStore);
-                    games.Add(info);
+                    });
                 }
             }
         }
 
         var db = compatDb ?? new CompatibilityDatabase();
         var history = historyStore ?? new GameHistoryStore();
+        var manifests = manifestStore ?? new GameManifestStore();
 
         foreach (var g in games)
         {
+            g.DriveMedia = VolumeInspector.GetDriveMediaType(g.InstallPath);
+            g.VolumeClusterSizeBytes = VolumeInspector.GetClusterSizeBytes(g.InstallPath);
+
             ClassifyGameSafety(g, history);
 
             var match = db.FindMatch(g.Title);
@@ -106,6 +111,15 @@ public sealed partial class GameScanner
                 g.IsExcluded = ov.Excluded;
                 g.AlgorithmOverride = ov.AlgorithmOverride;
             }
+
+            // Detect offline patches or launcher Verify Integrity resets
+            var offline = manifests.CheckOfflineChanges(g.Id, g.InstallPath);
+            if (offline.HadManifest && (offline.ChangedOrAddedCount > 0 || offline.UncompressedResetCount > 0))
+            {
+                g.OfflineChangedFilesCount = offline.ChangedOrAddedCount + offline.UncompressedResetCount;
+                g.NeedsRecompression = true;
+                g.VerifyResetDetected = offline.UncompressedResetCount > 0;
+            }
         }
 
         return games;
@@ -116,10 +130,7 @@ public sealed partial class GameScanner
         var exes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var game in games)
         {
-            if (!Directory.Exists(game.InstallPath) || game.IsProtectedPackage)
-            {
-                continue;
-            }
+            if (!Directory.Exists(game.InstallPath) || game.IsProtectedPackage) continue;
 
             try
             {
@@ -175,10 +186,7 @@ public sealed partial class GameScanner
                 {
                     var rawPath = m.Groups[1].Value.Replace(@"\\", @"\");
                     var steamApps = Path.Combine(rawPath, "steamapps");
-                    if (Directory.Exists(steamApps))
-                    {
-                        libraryFolders.Add(steamApps);
-                    }
+                    if (Directory.Exists(steamApps)) libraryFolders.Add(steamApps);
                 }
             }
             catch { }
@@ -187,14 +195,8 @@ public sealed partial class GameScanner
         foreach (var steamApps in libraryFolders)
         {
             IEnumerable<string> manifests;
-            try
-            {
-                manifests = Directory.EnumerateFiles(steamApps, "appmanifest_*.acf");
-            }
-            catch
-            {
-                continue;
-            }
+            try { manifests = Directory.EnumerateFiles(steamApps, "appmanifest_*.acf"); }
+            catch { continue; }
 
             foreach (var acf in manifests)
             {
@@ -210,14 +212,13 @@ public sealed partial class GameScanner
                     var installPath = Path.Combine(steamApps, "common", dirMatch.Groups[1].Value);
                     if (!Directory.Exists(installPath)) continue;
 
-                    var game = new GameInfo
+                    results.Add(new GameInfo
                     {
                         Id = idMatch.Success ? $"steam:{idMatch.Groups[1].Value}" : $"steam:{dirMatch.Groups[1].Value}",
                         Title = nameMatch.Groups[1].Value,
                         InstallPath = installPath,
                         Launcher = LauncherType.Steam
-                    };
-                    results.Add(game);
+                    });
                 }
                 catch { }
             }
@@ -327,7 +328,81 @@ public sealed partial class GameScanner
         return results;
     }
 
-    private IEnumerable<GameInfo> ScanAdditionalLaunchers()
+    private IEnumerable<GameInfo> ScanEaFromRegistry()
+    {
+        var results = new List<GameInfo>();
+        if (!OperatingSystem.IsWindows()) return results;
+
+        foreach (var regRoot in new[] { @"SOFTWARE\WOW6432Node\EA Games", @"SOFTWARE\EA Games" })
+        {
+            try
+            {
+                using var eaKey = Registry.LocalMachine.OpenSubKey(regRoot);
+                if (eaKey is null) continue;
+
+                foreach (var subName in eaKey.GetSubKeyNames())
+                {
+                    using var gameKey = eaKey.OpenSubKey(subName);
+                    var path = gameKey?.GetValue("Install Dir") as string;
+                    if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) continue;
+
+                    var clean = path.TrimEnd('\\');
+                    results.Add(new GameInfo
+                    {
+                        Id = $"ea:{subName.ToLowerInvariant()}",
+                        Title = subName,
+                        InstallPath = clean,
+                        Launcher = LauncherType.Ea
+                    });
+                }
+            }
+            catch { }
+        }
+
+        return results;
+    }
+
+    private IEnumerable<GameInfo> ScanBattleNetFromRegistry()
+    {
+        var results = new List<GameInfo>();
+        if (!OperatingSystem.IsWindows()) return results;
+
+        try
+        {
+            using var uninst = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall");
+            if (uninst is null) return results;
+
+            foreach (var subName in uninst.GetSubKeyNames())
+            {
+                using var appKey = uninst.OpenSubKey(subName);
+                var pub = appKey?.GetValue("Publisher") as string;
+                var loc = appKey?.GetValue("InstallLocation") as string;
+                var name = appKey?.GetValue("DisplayName") as string;
+
+                if (string.IsNullOrWhiteSpace(pub) ||
+                    !pub.Contains("Blizzard", StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(loc) ||
+                    !Directory.Exists(loc) ||
+                    string.Equals(name, "Battle.net", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                results.Add(new GameInfo
+                {
+                    Id = $"battlenet:{subName.ToLowerInvariant()}",
+                    Title = name ?? new DirectoryInfo(loc).Name,
+                    InstallPath = loc.TrimEnd('\\'),
+                    Launcher = LauncherType.BattleNet
+                });
+            }
+        }
+        catch { }
+
+        return results;
+    }
+
+    private IEnumerable<GameInfo> ScanAdditionalLaunchersAndXbox()
     {
         var results = new List<GameInfo>();
         var candidates = new List<(LauncherType Launcher, string Path, bool IsProtected)>
@@ -340,7 +415,29 @@ public sealed partial class GameScanner
 
         foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
         {
-            candidates.Add((LauncherType.XboxGamePass, Path.Combine(drive.RootDirectory.FullName, "XboxGames"), true));
+            var root = drive.RootDirectory.FullName;
+            candidates.Add((LauncherType.XboxGamePass, Path.Combine(root, "XboxGames"), true));
+            candidates.Add((LauncherType.Ea, Path.Combine(root, "EA Games"), false));
+
+            // Parse .GamingRoot if Xbox app uses a custom folder on this drive
+            var gamingRootFile = Path.Combine(root, ".GamingRoot");
+            if (File.Exists(gamingRootFile))
+            {
+                try
+                {
+                    byte[] raw = File.ReadAllBytes(gamingRootFile);
+                    var decoded = Encoding.Unicode.GetString(raw).Trim('\0', ' ', '\r', '\n');
+                    // .GamingRoot starts with RGBX header bytes followed by relative folder path
+                    int idx = decoded.IndexOf('\u0001');
+                    var relFolder = idx >= 0 && idx + 1 < decoded.Length ? decoded[(idx + 1)..].Trim('\0') : "XboxGames";
+                    var xboxPath = Path.Combine(root, relFolder);
+                    if (Directory.Exists(xboxPath))
+                    {
+                        candidates.Add((LauncherType.XboxGamePass, xboxPath, true));
+                    }
+                }
+                catch { }
+            }
         }
 
         foreach (var (launcher, root, isProtected) in candidates)
@@ -348,18 +445,14 @@ public sealed partial class GameScanner
             if (!Directory.Exists(root)) continue;
 
             IEnumerable<string> dirs;
-            try
-            {
-                dirs = Directory.EnumerateDirectories(root);
-            }
-            catch
-            {
-                continue;
-            }
+            try { dirs = Directory.EnumerateDirectories(root); }
+            catch { continue; }
 
             foreach (var dir in dirs)
             {
                 var name = new DirectoryInfo(dir).Name;
+                if (name.Equals("Battle.net", StringComparison.OrdinalIgnoreCase)) continue;
+
                 results.Add(new GameInfo
                 {
                     Id = $"{launcher.ToString().ToLowerInvariant()}:{name.ToLowerInvariant()}",
@@ -450,7 +543,6 @@ public sealed partial class GameScanner
         int lastDecompressIdx = entries.FindLastIndex(e => e.Action == "Decompress");
         if (lastDecompressIdx > lastCompressIdx) return false;
 
-        // Require at least one post-compression benchmark recorded after the latest Compress
         return entries.Skip(lastCompressIdx + 1).Any(e => e.Action == "Benchmark");
     }
 
@@ -470,13 +562,11 @@ public sealed partial class GameScanner
                 return true;
             }
 
-            // Check loaded modules of any running process located inside this game folder
             if (HasLoadedDirectStorageModule(installPath))
             {
                 return true;
             }
 
-            // Scan main game executables for explicit dstorage.dll / dstoragecore.dll import references
             foreach (var exe in Directory.EnumerateFiles(installPath, "*.exe", enumOptions).Take(6))
             {
                 if (FileContainsAsciiBytes(exe, "dstorage.dll") || FileContainsAsciiBytes(exe, "dstoragecore.dll"))
@@ -500,10 +590,7 @@ public sealed partial class GameScanner
                 try
                 {
                     var exePath = proc.MainModule?.FileName;
-                    if (exePath is null || !exePath.StartsWith(fullFolder, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
+                    if (exePath is null || !exePath.StartsWith(fullFolder, StringComparison.OrdinalIgnoreCase)) continue;
 
                     foreach (ProcessModule mod in proc.Modules)
                     {
@@ -514,10 +601,7 @@ public sealed partial class GameScanner
                     }
                 }
                 catch { }
-                finally
-                {
-                    proc.Dispose();
-                }
+                finally { proc.Dispose(); }
             }
         }
         catch { }
@@ -536,10 +620,7 @@ public sealed partial class GameScanner
             int read = fs.Read(buf, 0, maxRead);
             return buf.AsSpan(0, read).IndexOf(needleBytes) >= 0;
         }
-        catch
-        {
-            return false;
-        }
+        catch { return false; }
     }
 
     public static string? DetectAntiCheatEngine(string installPath)

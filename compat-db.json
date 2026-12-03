@@ -1,0 +1,27 @@
+[
+  {
+    "GameName": "Forza Horizon 5",
+    "Status": 1,
+    "Notes": "Uses DirectStorage; excluded by default."
+  },
+  {
+    "GameName": "Ratchet & Clank: Rift Apart",
+    "Status": 1,
+    "Notes": "Uses DirectStorage; excluded by default."
+  },
+  {
+    "GameName": "Forspoken",
+    "Status": 1,
+    "Notes": "Uses DirectStorage; excluded by default."
+  },
+  {
+    "GameName": "Diablo IV",
+    "Status": 1,
+    "Notes": "Uses DirectStorage; excluded by default."
+  },
+  {
+    "GameName": "Horizon Forbidden West",
+    "Status": 1,
+    "Notes": "Uses DirectStorage; excluded by default."
+  }
+]

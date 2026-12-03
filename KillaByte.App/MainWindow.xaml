@@ -4,14 +4,15 @@
         xmlns:res="clr-namespace:KillaByte.App.Resources"
         Title="{x:Static res:Strings.AppTitle}"
         Icon="pack://application:,,,/KillaByte;component/Resources/KillaByte.ico"
-        Height="760"
-        Width="1180"
-        MinHeight="580"
-        MinWidth="820"
+        Height="780"
+        Width="1200"
+        MinHeight="600"
+        MinWidth="840"
         WindowStartupLocation="CenterScreen"
         AutomationProperties.Name="KillaByte Game Compression">
     <Grid Margin="18">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -19,8 +20,9 @@
         </Grid.RowDefinitions>
 
         <!-- Responsive Header & Wrapping Action Bar -->
-        <Grid Grid.Row="0" Margin="0,0,0,12">
+        <Grid Grid.Row="0" Margin="0,0,0,10">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
@@ -34,7 +36,7 @@
                 <StackPanel Grid.Column="0" Margin="0,0,12,0">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="{x:Static res:Strings.AppTitle}" FontSize="24" FontWeight="SemiBold"/>
-                        <TextBlock Text="v1.0" FontSize="12" Opacity="0.65" VerticalAlignment="Bottom" Margin="8,0,0,4"/>
+                        <TextBlock Text="v1.1" FontSize="12" Opacity="0.65" VerticalAlignment="Bottom" Margin="8,0,0,4"/>
                     </StackPanel>
                     <TextBlock Opacity="0.75" FontSize="12.5" TextWrapping="Wrap">
                         <Run Text="{x:Static res:Strings.AppSubtitle}"/>
@@ -56,18 +58,51 @@
                 </Border>
             </Grid>
 
-            <WrapPanel Grid.Row="1" Orientation="Horizontal">
+            <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,6">
                 <Button x:Name="ScanButton" Content="Scan Libraries" Click="ScanButton_Click" Padding="10,6" Margin="0,0,6,4"/>
                 <Button x:Name="AddFolderButton" Content="Add Folder" Click="AddFolderButton_Click" Padding="10,6" Margin="0,0,6,4"/>
+                <Button x:Name="CompressAllButton" Content="Compress All Safe" Click="CompressAllButton_Click" Padding="10,6" Margin="0,0,6,4"/>
                 <Button x:Name="DiagnosticsButton" Content="Diagnostics" Click="DiagnosticsButton_Click" Padding="10,6" Margin="0,0,6,4"/>
+                <Button x:Name="UpdatesButton" Content="Check Updates" Click="UpdatesButton_Click" Padding="10,6" Margin="0,0,6,4"/>
                 <Button x:Name="AboutButton" Content="Privacy" Click="AboutButton_Click" Padding="10,6" Margin="0,0,6,4"/>
                 <Button x:Name="SettingsButton" Content="Settings" Click="SettingsButton_Click" Padding="10,6" Margin="0,0,0,4"/>
             </WrapPanel>
+
+            <!-- Summary & Filter Strip -->
+            <Border Grid.Row="2" Padding="10,7" CornerRadius="6" BorderThickness="1"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock x:Name="SummaryStripText"
+                               Grid.Column="0"
+                               Text="Total Saved: 0 B · Scanning drives..."
+                               VerticalAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,0,12,0"/>
+
+                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBox x:Name="SearchBox" Width="180" Margin="0,0,6,0"
+                                 ToolTip="Filter games by title"
+                                 TextChanged="FilterChanged"
+                                 AutomationProperties.Name="Search Games"/>
+                        <ComboBox x:Name="FilterCombo" Width="155" Margin="0,0,6,0"
+                                  SelectionChanged="FilterChanged"
+                                  AutomationProperties.Name="Filter Games by Status"/>
+                        <ComboBox x:Name="SortCombo" Width="140"
+                                  SelectionChanged="FilterChanged"
+                                  AutomationProperties.Name="Sort Games"/>
+                    </WrapPanel>
+                </Grid>
+            </Border>
         </Grid>
 
         <!-- First-Run / Safe Mode / Inline Message Banner -->
-        <StackPanel Grid.Row="1" Margin="0,0,0,10">
-            <Border x:Name="FirstRunBanner" Padding="10" CornerRadius="6" BorderThickness="1" Margin="0,0,0,8"
+        <StackPanel Grid.Row="1" Margin="0,0,0,8">
+            <Border x:Name="FirstRunBanner" Padding="10" CornerRadius="6" BorderThickness="1" Margin="0,0,0,6"
                     BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" Visibility="Visible">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Dismiss" Click="DismissFirstRun_Click" Padding="10,4" VerticalAlignment="Center"/>
@@ -78,7 +113,7 @@
                 </DockPanel>
             </Border>
 
-            <Border x:Name="SafeModeBanner" Padding="10" CornerRadius="6" BorderThickness="1" Margin="0,0,0,8"
+            <Border x:Name="SafeModeBanner" Padding="10" CornerRadius="6" BorderThickness="1" Margin="0,0,0,6"
                     BorderBrush="Orange" Visibility="Collapsed">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Leave Safe Mode" Click="LeaveSafeMode_Click" Padding="10,4" VerticalAlignment="Center"/>
@@ -96,21 +131,20 @@
         </StackPanel>
 
         <!-- Responsive Virtualized Game Library Table -->
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="3">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <!-- Column Header Row -->
             <Border Grid.Row="0" Padding="10,6" BorderThickness="0,0,0,1"
                     BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="2*" MinWidth="150"/>
                         <ColumnDefinition Width="85"/>
-                        <ColumnDefinition Width="125"/>
-                        <ColumnDefinition Width="2*" MinWidth="170"/>
+                        <ColumnDefinition Width="130"/>
+                        <ColumnDefinition Width="2*" MinWidth="175"/>
                         <ColumnDefinition Width="Auto" MinWidth="320"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="Game" FontWeight="SemiBold" Opacity="0.8"/>
@@ -141,8 +175,8 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="2*" MinWidth="150"/>
                                 <ColumnDefinition Width="85"/>
-                                <ColumnDefinition Width="125"/>
-                                <ColumnDefinition Width="2*" MinWidth="170"/>
+                                <ColumnDefinition Width="130"/>
+                                <ColumnDefinition Width="2*" MinWidth="175"/>
                                 <ColumnDefinition Width="Auto" MinWidth="320"/>
                             </Grid.ColumnDefinitions>
 
@@ -200,7 +234,7 @@
         </Grid>
 
         <!-- Bottom Progress & Control Bar -->
-        <Border Grid.Row="3" Margin="0,12,0,0" Padding="12" CornerRadius="6" BorderThickness="1"
+        <Border Grid.Row="4" Margin="0,10,0,0" Padding="12" CornerRadius="6" BorderThickness="1"
                 BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
             <Grid>
                 <Grid.ColumnDefinitions>

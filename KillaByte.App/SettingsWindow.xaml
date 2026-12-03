@@ -3,10 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="KillaByte Settings"
         Icon="pack://application:,,,/KillaByte;component/Resources/KillaByte.ico"
-        Height="660"
-        Width="620"
+        Height="710"
+        Width="630"
         MinWidth="540"
-        MinHeight="480"
+        MinHeight="500"
         WindowStartupLocation="CenterOwner"
         ResizeMode="CanResize">
     <Grid Margin="20">
@@ -17,7 +17,7 @@
 
         <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,12,0">
-                <TextBlock Text="CPU &amp; I/O Throttling" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                <TextBlock Text="CPU, I/O &amp; Drive Tuning" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
 
                 <TextBlock Text="Maximum App CPU Budget (%)" Margin="0,0,0,4" TextWrapping="Wrap"/>
                 <Grid Margin="0,0,0,10">
@@ -48,6 +48,23 @@
                     <Slider x:Name="MaxTempSlider" Grid.Column="0" Minimum="65" Maximum="95" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center"/>
                     <TextBlock Grid.Column="1" Text="{Binding ElementName=MaxTempSlider, Path=Value, StringFormat={}{0:F0}°C}" Margin="12,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                 </Grid>
+
+                <TextBlock Text="Minimum Savings Cutoff on SSD (% - skips marginal rewrites to protect SSD wear)" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="70"/>
+                    </Grid.ColumnDefinitions>
+                    <Slider x:Name="MinSavingsSsdSlider" Grid.Column="0" Minimum="0" Maximum="25" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{Binding ElementName=MinSavingsSsdSlider, Path=Value, StringFormat={}{0:F0}%}" Margin="12,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                </Grid>
+
+                <CheckBox x:Name="AutoTuneDriveCheck" Margin="0,0,0,6">
+                    <TextBlock Text="Auto-tune worker count and thresholds for SSD vs HDD drives" TextWrapping="Wrap"/>
+                </CheckBox>
+                <CheckBox x:Name="SkipExesShadersCheck" Margin="0,0,0,12">
+                    <TextBlock Text="Skip executables, DLLs, and shader caches (.exe, .dll, .cso) for zero startup overhead" TextWrapping="Wrap"/>
+                </CheckBox>
 
                 <TextBlock Text="Compression Schedule (IdleOnly = Auto when idle)" Margin="0,0,0,4" TextWrapping="Wrap"/>
                 <ComboBox x:Name="ScheduleCombo" Margin="0,0,0,10"/>

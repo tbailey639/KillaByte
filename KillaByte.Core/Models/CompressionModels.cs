@@ -49,6 +49,13 @@ public enum CloseBehavior
     Exit
 }
 
+public enum DriveMediaType
+{
+    Unknown,
+    Ssd,
+    Hdd
+}
+
 public sealed class GameOverride
 {
     public bool Excluded { get; set; }
@@ -65,6 +72,11 @@ public sealed class GameInfo
     public long CompressedSizeBytes { get; set; }
     public long ProjectedSavingsBytes { get; set; }
     public long ProjectedLzxSavingsBytes { get; set; }
+    public long ActualSavedBytes { get; set; }
+    public double CompressedCoveragePercent { get; set; }
+    public int OfflineChangedFilesCount { get; set; }
+    public DriveMediaType DriveMedia { get; set; } = DriveMediaType.Unknown;
+    public int VolumeClusterSizeBytes { get; set; } = 4096;
     public SafetyStatus Safety { get; set; } = SafetyStatus.Safe;
     public string SafetyReason { get; set; } = "Ready for transparent NTFS compression.";
     public bool IsDirectStorage { get; set; }
@@ -73,6 +85,7 @@ public sealed class GameInfo
     public string? AntiCheatEngine { get; set; }
     public bool AntiCheatVerifiedSafe { get; set; }
     public bool IsAlreadyCompressed { get; set; }
+    public bool HasLegacyNtfsCompression { get; set; }
     public WofAlgorithm RecommendedAlgorithm { get; set; } = WofAlgorithm.Xpress8K;
     public WofAlgorithm? CurrentAlgorithm { get; set; }
     public DateTime? LastCompressedUtc { get; set; }
@@ -99,6 +112,7 @@ public sealed class CompressionProgress
     public double CurrentCpuPercent { get; init; }
     public double CpuBudgetPercent { get; init; }
     public double? CpuTempCelsius { get; init; }
+    public string? ThermalSource { get; init; }
     public bool IsDecompressing { get; init; }
     public bool IsAutoScheduled { get; init; }
 }
@@ -108,6 +122,10 @@ public sealed class AppSettings
     public double CpuCapPercent { get; set; } = 10.0;
     public double IoLimitMbPerSec { get; set; } = 120.0;
     public double MaxTemperatureCelsius { get; set; } = 85.0;
+    public double MinSavingsPercentSsd { get; set; } = 8.0;
+    public double MinSavingsPercentHdd { get; set; } = 5.0;
+    public bool AutoTuneForDriveType { get; set; } = true;
+    public bool SkipExecutablesAndShaders { get; set; } = false;
     public ScheduleMode Schedule { get; set; } = ScheduleMode.IdleOnly;
     public CompressionPreference PreferredAlgorithm { get; set; } = CompressionPreference.Auto;
     public bool AutoPauseOnFullscreen { get; set; } = true;
@@ -122,7 +140,7 @@ public sealed class AppSettings
     public Dictionary<string, List<string>> PerFolderSkipLists { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, GameOverride> PerGameOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> ProcessWatchList { get; set; } = [];
-    public string? CompatibilityFeedUrl { get; set; }
+    public string? CompatibilityFeedUrl { get; set; } = "https://raw.githubusercontent.com/tbailey639/KillaByte/main/compat-db.json";
     public bool TelemetryOptIn { get; set; } = false;
     public bool HasCompletedFirstRun { get; set; } = false;
 }
@@ -143,7 +161,35 @@ public sealed class GameHistoryEntry
     public long SpaceSavedBytes { get; init; }
     public double? ReadThroughputMbPerSec { get; init; }
     public double? AverageReadLatencyMs { get; init; }
+    public double? LaunchTimeSeconds { get; init; }
     public double? OnePercentLowFps { get; init; }
     public double? PointOnePercentLowFps { get; init; }
     public string? BenchmarkNotes { get; init; }
 }
+
+public sealed record ExtensionBreakdownItem(
+    string Extension,
+    int FileCount,
+    long TotalBytes,
+    long ProjectedSavingsBytes,
+    string StatusNote);
+
+public sealed record AuditSummary(
+    int TotalFiles,
+    int WofCompressedFiles,
+    int LegacyCompressedFiles,
+    int UncompressedFiles,
+    long LogicalBytes,
+    long SizeOnDiskBytes)
+{
+    public long SpaceSavedBytes => Math.Max(0, LogicalBytes - SizeOnDiskBytes);
+    public double CoveragePercent => TotalFiles > 0 ? (double)WofCompressedFiles / TotalFiles * 100.0 : 0.0;
+}
+
+public sealed record DriveVolumeSummary(
+    string Root,
+    string FileSystem,
+    DriveMediaType MediaType,
+    int ClusterSizeBytes,
+    long TotalBytes,
+    long FreeBytes);

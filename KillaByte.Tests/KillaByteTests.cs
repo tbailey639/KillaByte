@@ -314,4 +314,65 @@ public class KillaByteTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task V11Engine_EntropyPreScreen_ManifestDetection_Audit_AndLegacyUpgrade_Work()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "KillaByteV11_" + Guid.NewGuid().ToString("N"));
+        var gameDir = Path.Combine(tempDir, "Game");
+        var dataDir = Path.Combine(tempDir, "AppData");
+        Directory.CreateDirectory(gameDir);
+        Directory.CreateDirectory(dataDir);
+
+        try
+        {
+            // 1. High-entropy incompressible file skipped by multi-offset probe
+            var randomFile = Path.Combine(gameDir, "random_packed.bin");
+            byte[] randBytes = RandomNumberGenerator.GetBytes(512 * 1024);
+            await File.WriteAllBytesAsync(randomFile, randBytes);
+            var probeRand = await SmartEstimator.ProbeFileMultiOffsetAsync(randomFile, randBytes.Length, CancellationToken.None);
+            Assert.True(probeRand.MaxEntropyBitsPerByte > 7.85);
+            Assert.False(SmartEstimator.IsWorthCompressing(probeRand, 8.0));
+
+            // 2. Unused language pack prioritized for LZX, and executable skipped when configured
+            Assert.True(SmartEstimator.IsUnusedLanguagePack(@"C:\Games\Test\audio_fr.pck"));
+            Assert.Equal(WofAlgorithm.Lzx, SmartEstimator.RecommendAlgorithmForFile(@"C:\Games\Test\audio_fr.pck", 8 * 1024 * 1024, CompressionPreference.Auto));
+            Assert.True(SmartEstimator.ShouldSkipFile("game.exe", 5_000_000, skipExecutablesAndShaders: true));
+
+            // 3. Compressible file + Audit + Manifest offline change check
+            var goodFile = Path.Combine(gameDir, "assets_text.dat");
+            byte[] goodBytes = new byte[512 * 1024];
+            for (int i = 0; i < goodBytes.Length; i++) goodBytes[i] = (byte)(i % 10);
+            await File.WriteAllBytesAsync(goodFile, goodBytes);
+
+            var wof = new WofEngine();
+            var cRes = await wof.CompressFileAsync(goodFile, WofAlgorithm.Xpress8K, CancellationToken.None);
+            Assert.Equal(FileCompressionOutcome.Compressed, cRes.Outcome);
+
+            var audit = await CompressionAudit.AuditGameAsync(gameDir, CancellationToken.None);
+            Assert.Equal(2, audit.TotalFiles);
+            Assert.Equal(1, audit.WofCompressedFiles);
+            Assert.True(audit.SpaceSavedBytes > 0);
+
+            var manifestStore = new GameManifestStore(dataDir);
+            manifestStore.SavePostCompressionManifest("test:v11", gameDir);
+            var cleanCheck = manifestStore.CheckOfflineChanges("test:v11", gameDir);
+            Assert.True(cleanCheck.HadManifest);
+            Assert.Equal(0, cleanCheck.ChangedOrAddedCount + cleanCheck.UncompressedResetCount);
+
+            // Simulate offline Steam Verify resetting goodFile to uncompressed with same size
+            await wof.DecompressFileAsync(goodFile, CancellationToken.None);
+            var resetCheck = manifestStore.CheckOfflineChanges("test:v11", gameDir);
+            Assert.True(resetCheck.ChangedOrAddedCount + resetCheck.UncompressedResetCount >= 1);
+
+            // 4. Cluster size, drive media, and version compare
+            Assert.True(VolumeInspector.GetClusterSizeBytes(tempDir) >= 512);
+            Assert.True(AppUpdateChecker.IsNewerVersion("1.0.0", "v1.1.0"));
+            Assert.False(AppUpdateChecker.IsNewerVersion("1.1.0", "v1.0.0"));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

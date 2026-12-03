@@ -8,6 +8,8 @@ internal static class WofNative
     internal const uint FSCTL_SET_EXTERNAL_BACKING = 0x0009030C;
     internal const uint FSCTL_GET_EXTERNAL_BACKING = 0x00090310;
     internal const uint FSCTL_DELETE_EXTERNAL_BACKING = 0x00090314;
+    internal const uint FSCTL_SET_COMPRESSION = 0x0009C040;
+    internal const ushort COMPRESSION_FORMAT_NONE = 0;
 
     internal const uint WOF_CURRENT_VERSION = 1;
     internal const uint WOF_PROVIDER_FILE = 2;

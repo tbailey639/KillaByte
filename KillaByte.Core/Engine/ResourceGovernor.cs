@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.IO.MemoryMappedFiles;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Text;
 using KillaByte.Core.Models;
 
 namespace KillaByte.Core.Engine;
@@ -11,6 +13,7 @@ public sealed record GovernorStatus(
     double SystemCpuPercent,
     double AppCpuPercent,
     double? CpuTempCelsius,
+    string? ThermalSource,
     int RecommendedDelayMs);
 
 public sealed class ResourceGovernor
@@ -107,6 +110,7 @@ public sealed class ResourceGovernor
     private int _watchdogHighCount;
     private DateTime _lastSlowCheckUtc = DateTime.MinValue;
     private double? _cachedTempC;
+    private string? _cachedThermalSource;
     private string? _cachedHeavyProcess;
 
     public static void ApplyBackgroundAndEcoQoS()
@@ -129,10 +133,7 @@ public sealed class ResourceGovernor
             };
             SetThreadInformation(thread, ThreadPowerThrottling, ref throttling, (uint)Marshal.SizeOf<THREAD_POWER_THROTTLING_STATE>());
         }
-        catch
-        {
-            // Best effort on older Windows builds
-        }
+        catch { }
     }
 
     public static int GetAdaptiveWorkerCount(double cpuCapPercent)
@@ -156,42 +157,41 @@ public sealed class ResourceGovernor
 
         if (settings.AutoPauseOnFullscreen && IsFullscreenOrGameActive())
         {
-            return new GovernorStatus(true, "Paused: Fullscreen app or game is active", sysCpu, appCpu, _cachedTempC, 400);
+            return new GovernorStatus(true, "Paused: Fullscreen app or game is active", sysCpu, appCpu, _cachedTempC, _cachedThermalSource, 400);
         }
 
         if (settings.AutoPauseOnFullscreen && _cachedHeavyProcess is not null)
         {
-            return new GovernorStatus(true, $"Paused: Watched process running ({_cachedHeavyProcess})", sysCpu, appCpu, _cachedTempC, 400);
+            return new GovernorStatus(true, $"Paused: Watched process running ({_cachedHeavyProcess})", sysCpu, appCpu, _cachedTempC, _cachedThermalSource, 400);
         }
 
         if (settings.AutoPauseOnBattery && IsOnBattery())
         {
-            return new GovernorStatus(true, "Paused: Running on battery power", sysCpu, appCpu, _cachedTempC, 400);
+            return new GovernorStatus(true, "Paused: Running on battery power", sysCpu, appCpu, _cachedTempC, _cachedThermalSource, 400);
         }
 
         if (settings.AutoPauseOnThermal && _cachedTempC.HasValue && _cachedTempC.Value >= settings.MaxTemperatureCelsius)
         {
-            return new GovernorStatus(true, $"Paused: High CPU temperature ({_cachedTempC.Value:F0}°C)", sysCpu, appCpu, _cachedTempC, 500);
+            return new GovernorStatus(true, $"Paused: High CPU temperature ({_cachedTempC.Value:F0}°C)", sysCpu, appCpu, _cachedTempC, _cachedThermalSource, 500);
         }
 
         if (settings.AutoPauseOnUserActive && IsUserRecentlyActive(TimeSpan.FromMinutes(2)))
         {
-            return new GovernorStatus(true, "Paused: Waiting for user to be idle", sysCpu, appCpu, _cachedTempC, 400);
+            return new GovernorStatus(true, "Paused: Waiting for user to be idle", sysCpu, appCpu, _cachedTempC, _cachedThermalSource, 400);
         }
 
         if (!isManualOverride && settings.Schedule == ScheduleMode.IdleOnly && IsUserRecentlyActive(TimeSpan.FromMinutes(2)))
         {
-            return new GovernorStatus(true, "Scheduled: Waiting for idle window (or click Compress Now)", sysCpu, appCpu, _cachedTempC, 400);
+            return new GovernorStatus(true, "Scheduled: Waiting for idle window (or click Compress Now)", sysCpu, appCpu, _cachedTempC, _cachedThermalSource, 400);
         }
 
-        // Self-monitoring CPU watchdog
         int delayMs = 5;
         if (appCpu > settings.CpuCapPercent * 1.25)
         {
             _watchdogHighCount++;
             if (_watchdogHighCount >= 3)
             {
-                return new GovernorStatus(true, $"Watchdog throttled: App CPU ({appCpu:F1}%) exceeded budget ({settings.CpuCapPercent:F0}%)", sysCpu, appCpu, _cachedTempC, 300);
+                return new GovernorStatus(true, $"Watchdog throttled: App CPU ({appCpu:F1}%) exceeded budget ({settings.CpuCapPercent:F0}%)", sysCpu, appCpu, _cachedTempC, _cachedThermalSource, 300);
             }
             delayMs = 50;
         }
@@ -202,21 +202,23 @@ public sealed class ResourceGovernor
 
         if (sysCpu > 75.0)
         {
-            return new GovernorStatus(true, $"Paused: System CPU is busy ({sysCpu:F0}%)", sysCpu, appCpu, _cachedTempC, 400);
+            return new GovernorStatus(true, $"Paused: System CPU is busy ({sysCpu:F0}%)", sysCpu, appCpu, _cachedTempC, _cachedThermalSource, 400);
         }
 
-        return new GovernorStatus(false, null, sysCpu, appCpu, _cachedTempC, delayMs);
+        return new GovernorStatus(false, null, sysCpu, appCpu, _cachedTempC, _cachedThermalSource, delayMs);
     }
 
     public string GetThermalDisplayText()
     {
         if ((DateTime.UtcNow - _lastSlowCheckUtc).TotalSeconds >= 5.0)
         {
-            _cachedTempC = TryReadCpuTempCelsius();
+            (_cachedTempC, _cachedThermalSource) = TryReadCpuTempCelsius();
             _lastSlowCheckUtc = DateTime.UtcNow;
         }
 
-        return _cachedTempC.HasValue ? $"{_cachedTempC.Value:F0}°C" : "temperature unavailable";
+        return _cachedTempC.HasValue
+            ? $"{_cachedTempC.Value:F0}°C ({_cachedThermalSource})"
+            : "temperature unavailable";
     }
 
     private void RefreshSlowChecksIfNeeded(AppSettings settings, IReadOnlyCollection<string>? watchedGameProcessNames)
@@ -227,14 +229,19 @@ public sealed class ResourceGovernor
         }
 
         _lastSlowCheckUtc = DateTime.UtcNow;
-        _cachedTempC = TryReadCpuTempCelsius();
+        (_cachedTempC, _cachedThermalSource) = TryReadCpuTempCelsius();
         _cachedHeavyProcess = FindRunningWatchedOrUpdateProcess(settings, watchedGameProcessNames);
     }
 
-    private static double? TryReadCpuTempCelsius()
+    public static (double? TempC, string? Source) TryReadCpuTempCelsius()
     {
-        if (!OperatingSystem.IsWindows()) return null;
+        if (!OperatingSystem.IsWindows()) return (null, null);
 
+        // 1. Optional HWiNFO read-only shared memory (if user runs HWiNFO)
+        var hwInfoTemp = TryReadHwInfoSharedMemoryTemp();
+        if (hwInfoTemp.HasValue) return (hwInfoTemp, "HWiNFO");
+
+        // 2. ACPI thermal zone WMI
         try
         {
             using var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
@@ -244,10 +251,80 @@ public sealed class ResourceGovernor
                 if (obj["CurrentTemperature"] is uint tenthsKelvin && tenthsKelvin > 2732)
                 {
                     double c = (tenthsKelvin - 2732.0) / 10.0;
-                    if (!maxC.HasValue || c > maxC.Value) maxC = c;
+                    if (c is > 10.0 and < 120.0 && (!maxC.HasValue || c > maxC.Value))
+                    {
+                        maxC = c;
+                    }
                 }
             }
-            return maxC;
+            if (maxC.HasValue) return (maxC, "ACPI");
+        }
+        catch { }
+
+        // 3. Windows CIMV2 Thermal Zone Performance Counter (works on some boards without root\WMI access)
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(@"root\CIMV2", "SELECT Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation");
+            double? maxC = null;
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                if (obj["Temperature"] is uint kelvin && kelvin > 273)
+                {
+                    double c = kelvin - 273.15;
+                    if (c is > 10.0 and < 120.0 && (!maxC.HasValue || c > maxC.Value))
+                    {
+                        maxC = c;
+                    }
+                }
+            }
+            if (maxC.HasValue) return (maxC, "Win32");
+        }
+        catch { }
+
+        return (null, null);
+    }
+
+    private static double? TryReadHwInfoSharedMemoryTemp()
+    {
+        try
+        {
+            using var mmf = MemoryMappedFile.OpenExisting(@"Global\HWiNFO_SENS_SM2", MemoryMappedFileRights.Read);
+            using var view = mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+            if (view.Capacity < 44) return null;
+
+            uint magic = view.ReadUInt32(0);
+            if (magic != 0x48576953 && magic != 0x53695748) return null; // "HWiS"
+
+            uint readingOffset = view.ReadUInt32(24);
+            uint readingElementSize = view.ReadUInt32(28);
+            uint readingCount = view.ReadUInt32(32);
+
+            if (readingElementSize < 300 || readingCount == 0 || readingCount > 2048) return null;
+
+            byte[] labelBuf = new byte[128];
+            double? maxCpuTemp = null;
+            for (uint i = 0; i < readingCount; i++)
+            {
+                long pos = readingOffset + (long)i * readingElementSize;
+                if (pos + readingElementSize > view.Capacity) break;
+
+                uint readingType = view.ReadUInt32(pos);
+                if (readingType != 1) continue; // SENSOR_TYPE_TEMP = 1
+
+                view.ReadArray(pos + 12, labelBuf, 0, labelBuf.Length);
+                string label = Encoding.ASCII.GetString(labelBuf).TrimEnd('\0');
+                if (label.Contains("CPU", StringComparison.OrdinalIgnoreCase) ||
+                    label.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
+                    label.Contains("Package", StringComparison.OrdinalIgnoreCase))
+                {
+                    double val = view.ReadDouble(pos + 12 + 128 + 128 + 16);
+                    if (val is > 15.0 and < 120.0 && (!maxCpuTemp.HasValue || val > maxCpuTemp.Value))
+                    {
+                        maxCpuTemp = val;
+                    }
+                }
+            }
+            return maxCpuTemp;
         }
         catch
         {
@@ -286,20 +363,14 @@ public sealed class ResourceGovernor
                         return pname;
                     }
                 }
-                catch
-                {
-                    // Ignore exited processes
-                }
+                catch { }
                 finally
                 {
                     proc.Dispose();
                 }
             }
         }
-        catch
-        {
-            // Ignore
-        }
+        catch { }
 
         return null;
     }
@@ -363,10 +434,7 @@ public sealed class ResourceGovernor
                        state == QUERY_USER_NOTIFICATION_STATE.QUNS_PRESENTATION_MODE;
             }
         }
-        catch
-        {
-            // Ignore
-        }
+        catch { }
 
         return false;
     }
@@ -380,10 +448,7 @@ public sealed class ResourceGovernor
                 return status.ACLineStatus == 0;
             }
         }
-        catch
-        {
-            // Ignore
-        }
+        catch { }
 
         return false;
     }
@@ -399,10 +464,7 @@ public sealed class ResourceGovernor
                 return TimeSpan.FromMilliseconds(idleMs) < idleThreshold;
             }
         }
-        catch
-        {
-            // Ignore
-        }
+        catch { }
 
         return false;
     }

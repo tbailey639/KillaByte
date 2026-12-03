@@ -169,7 +169,7 @@ public static class SmartEstimator
             }
 
             await using var fs = new FileStream(extPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, SampleChunkBytes, useAsync: true);
-            byte[] headerBuf = new byte[Math.Min(64, (int)fileSize)];
+            byte[] headerBuf = new byte[(int)Math.Min(64L, fileSize)];
             int headRead = await fs.ReadAsync(headerBuf, ct).ConfigureAwait(false);
             if (HasKnownPackedMagic(filePath, headerBuf.AsSpan(0, headRead)))
             {
@@ -220,7 +220,7 @@ public static class SmartEstimator
         }
         catch
         {
-            return new FileSampleMetrics(0.12, 0.14, 6.0, false);
+            return new FileSampleMetrics(0.0, 0.0, 7.99, false);
         }
     }
 
@@ -313,8 +313,7 @@ public static class SmartEstimator
         long projectedSavings = 0;
         long projectedLzxSavings = 0;
         int eligibleCount = 0;
-        int sampledCount = 0;
-        const int maxSamples = 25;
+        const int maxSamples = 40;
 
         var enumOptions = new EnumerationOptions
         {
@@ -323,8 +322,7 @@ public static class SmartEstimator
             AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System
         };
 
-        double lzxMultiplier = calibration.GetMultiplier(WofAlgorithm.Lzx);
-
+        var allEligible = new List<(string Path, long Length)>();
         foreach (var file in Directory.EnumerateFiles(folderPath, "*", enumOptions))
         {
             ct.ThrowIfCancellationRequested();
@@ -347,11 +345,26 @@ public static class SmartEstimator
             }
 
             eligibleCount++;
+            allEligible.Add((file, len));
+        }
 
-            if (sampledCount < maxSamples && len >= SampleChunkBytes)
+        // Sample the largest files first so multi-GB packs are always measured directly
+        var ordered = allEligible.OrderByDescending(x => x.Length).ToList();
+        double lzxMultiplier = calibration.GetMultiplier(WofAlgorithm.Lzx);
+        long sampledBytes = 0;
+        long sampledProjBytes = 0;
+        long sampledLzxProjBytes = 0;
+
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (file, len) = ordered[i];
+
+            if (i < maxSamples && len >= SampleChunkBytes)
             {
-                sampledCount++;
                 var metrics = await ProbeFileMultiOffsetAsync(file, len, ct).ConfigureAwait(false);
+                sampledBytes += len;
+
                 if (!IsWorthCompressing(metrics, minSavingsPercent, len))
                 {
                     continue;
@@ -363,15 +376,20 @@ public static class SmartEstimator
                 long rawEst = (long)(len * Math.Clamp(baseFrac * targetMult, 0.0, 0.72));
                 long lzxEst = (long)(len * Math.Clamp(metrics.LzmsSavedFraction * lzxMultiplier, 0.0, 0.78));
 
-                projectedSavings += RoundDownToCluster(rawEst, clusterSize);
-                projectedLzxSavings += RoundDownToCluster(lzxEst, clusterSize);
+                long rTarget = RoundDownToCluster(rawEst, clusterSize);
+                long rLzx = RoundDownToCluster(lzxEst, clusterSize);
+                projectedSavings += rTarget;
+                projectedLzxSavings += rLzx;
+                sampledProjBytes += rTarget;
+                sampledLzxProjBytes += rLzx;
             }
             else
             {
-                var targetAlgo = RecommendAlgorithmForFile(file, len, preference);
-                double targetMult = calibration.GetMultiplier(targetAlgo);
-                projectedSavings += RoundDownToCluster((long)(len * 0.12 * targetMult), clusterSize);
-                projectedLzxSavings += RoundDownToCluster((long)(len * 0.12 * lzxMultiplier), clusterSize);
+                // Apply observed ratio from sampled files (conservative fallback)
+                double obsRatio = sampledBytes > 0 ? (double)sampledProjBytes / sampledBytes : 0.05;
+                double obsLzxRatio = sampledBytes > 0 ? (double)sampledLzxProjBytes / sampledBytes : 0.06;
+                projectedSavings += RoundDownToCluster((long)(len * obsRatio), clusterSize);
+                projectedLzxSavings += RoundDownToCluster((long)(len * obsLzxRatio), clusterSize);
             }
         }
 

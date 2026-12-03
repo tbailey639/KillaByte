@@ -15,7 +15,7 @@
 
         <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock Text="KillaByte v1.1.1 - Privacy &amp; Safety" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBlock Text="KillaByte v1.1.2 - Privacy &amp; Safety" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,4"/>
                 <TextBlock Margin="0,0,0,12" Opacity="0.85">
                     <Run Text="Created by "/>
                     <Run FontWeight="SemiBold" Text="Mad Scientist"/>

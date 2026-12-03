@@ -773,7 +773,7 @@ public partial class MainWindow : Window
         UpdatesButton.IsEnabled = false;
         try
         {
-            var info = await AppUpdateChecker.CheckForUpdatesAsync("1.1.1", CancellationToken.None);
+            var info = await AppUpdateChecker.CheckForUpdatesAsync("1.1.2", CancellationToken.None);
             if (info.UpdateAvailable)
             {
                 var open = MessageBox.Show(

@@ -372,6 +372,15 @@ public class KillaByteTests
 
             // 5. Huge file (>100MB) with 4% saving passes IsWorthCompressing
             Assert.True(SmartEstimator.IsWorthCompressing(new FileSampleMetrics(0.04, 0.05, 6.2, false), 8.0, 2L * 1024 * 1024 * 1024));
+
+            // 6. Sparse >2GB file probe must not overflow Int32 or fabricate 12% savings
+            var sparseBig = Path.Combine(tempDir, "big_sparse.bin");
+            using (var fs = File.Create(sparseBig))
+            {
+                fs.SetLength(2_500_000_000L);
+            }
+            var bigProbe = await SmartEstimator.ProbeFileMultiOffsetAsync(sparseBig, 2_500_000_000L, CancellationToken.None);
+            Assert.True(bigProbe.MaxEntropyBitsPerByte < 1.0); // Zeros, did not throw OverflowException
         }
         finally
         {

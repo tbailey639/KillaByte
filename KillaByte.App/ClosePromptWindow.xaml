@@ -1,0 +1,36 @@
+<Window x:Class="KillaByte.App.ClosePromptWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Close KillaByte?"
+        Icon="pack://application:,,,/KillaByte;component/Resources/KillaByte.ico"
+        Height="265"
+        Width="470"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="Minimize to tray or exit?" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <TextBlock x:Name="DescriptionText" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+            <CheckBox x:Name="DoNotShowAgainCheck"
+                      Content="Do not show this again (remember my choice)"
+                      Margin="0,0,0,6"/>
+
+            <TextBlock Text="You can change this anytime in Settings → Close Behavior."
+                       FontSize="12"
+                       Opacity="0.75"
+                       TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancel" Click="Cancel_Click" Padding="14,6" Margin="0,0,8,0"/>
+            <Button Content="Exit App" Click="Exit_Click" Padding="14,6" Margin="0,0,8,0"/>
+            <Button Content="Minimize to Tray" Click="Minimize_Click" Padding="16,6" IsDefault="True"/>
+        </StackPanel>
+    </Grid>
+</Window>

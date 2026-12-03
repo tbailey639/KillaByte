@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="KillaByte.App/KillaByte.App.csproj" />
+  <Project Path="KillaByte.Core/KillaByte.Core.csproj" />
+  <Project Path="KillaByte.Tests/KillaByte.Tests.csproj" />
+</Solution>

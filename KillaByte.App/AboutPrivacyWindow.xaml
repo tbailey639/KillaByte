@@ -1,0 +1,41 @@
+<Window x:Class="KillaByte.App.AboutPrivacyWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="About &amp; Privacy - KillaByte"
+        Icon="pack://application:,,,/KillaByte;component/Resources/KillaByte.ico"
+        Height="410"
+        Width="530"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="KillaByte v1.0.0 - Privacy &amp; Safety" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBlock Margin="0,0,0,12" Opacity="0.85">
+                    <Run Text="Created by "/>
+                    <Run FontWeight="SemiBold" Text="Mad Scientist"/>
+                    <Run Text=" (GitHub: "/>
+                    <Hyperlink NavigateUri="https://github.com/tbailey639/KillaByte" RequestNavigate="Hyperlink_RequestNavigate">tbailey639</Hyperlink>
+                    <Run Text=")"/>
+                </TextBlock>
+                <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                           Text="1. Local Operation: All scanning, estimation, compression, decompression, and benchmarking run locally on your PC using the Windows Overlay Filter (WOF) API."/>
+                <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                           Text="2. Fully Reversible: KillaByte does not create hidden backups or modify game executables. Any compressed game can be restored to its uncompressed state with Decompress / Undo."/>
+                <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                           Text="3. Telemetry &amp; Network: Telemetry is disabled by default (opt-in only in Settings). The only optional network request is checking your configured HTTPS compatibility feed if you specify one."/>
+                <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                           Text="4. Logs &amp; Diagnostics: Per-game logs and crash-recovery journals are stored in %LocalAppData%\KillaByte and are only shared when you explicitly export a diagnostics bundle."/>
+                <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                           Text="Note: Savings vary depending on how assets are packed. Windows 10/11 and NTFS volumes only."/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Button Grid.Row="1" Content="Close" Click="Close_Click" HorizontalAlignment="Right" Padding="16,6" IsDefault="True"/>
+    </Grid>
+</Window>

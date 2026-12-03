@@ -1,0 +1,24 @@
+# Build artifacts
+bin/
+obj/
+dist/
+publish/
+out/
+TestResults/
+*.user
+*.suo
+*.cache
+*.pdb
+
+# IDE & OS
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# Temporary test sandboxes
+TEST/_fixtures/
+TEST/_appdata/
+*.tmp
+*.zip

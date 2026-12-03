@@ -1,0 +1,164 @@
+[
+  {
+    "Category": "Safety",
+    "Name": "WOF OS Support",
+    "Passed": true,
+    "Details": "Windows Build \u003E= 10240 (10.0.26200.0)"
+  },
+  {
+    "Category": "Safety",
+    "Name": "NTFS Drive Check",
+    "Passed": true,
+    "Details": "NTFS drive supported."
+  },
+  {
+    "Category": "Safety",
+    "Name": "Protected Paths Blocked",
+    "Passed": true,
+    "Details": "Windows, WindowsApps, $Recycle.Bin blocked"
+  },
+  {
+    "Category": "WOF Engine",
+    "Name": "Algorithm Xpress4K",
+    "Passed": true,
+    "Details": "Orig=2,097,152 B, Disk=151,552 B (7.2%), compact.exe match=True, SHA256 intact"
+  },
+  {
+    "Category": "WOF Engine",
+    "Name": "Algorithm Lzx",
+    "Passed": true,
+    "Details": "Orig=2,097,152 B, Disk=8,192 B (0.4%), compact.exe match=True, SHA256 intact"
+  },
+  {
+    "Category": "WOF Engine",
+    "Name": "Algorithm Xpress8K",
+    "Passed": true,
+    "Details": "Orig=2,097,152 B, Disk=77,824 B (3.7%), compact.exe match=True, SHA256 intact"
+  },
+  {
+    "Category": "WOF Engine",
+    "Name": "Algorithm Xpress16K",
+    "Passed": true,
+    "Details": "Orig=2,097,152 B, Disk=40,960 B (2.0%), compact.exe match=True, SHA256 intact"
+  },
+  {
+    "Category": "Edge Cases",
+    "Name": "Long Path (\u003E260 chars) \u002B Unicode",
+    "Passed": true,
+    "Details": "PathLen=325, Disk=77,824 B"
+  },
+  {
+    "Category": "Edge Cases",
+    "Name": "Read-Only Attribute Preserved",
+    "Passed": true,
+    "Details": "Outcome=Compressed, ReadOnly=True"
+  },
+  {
+    "Category": "Edge Cases",
+    "Name": "Locked/In-Use File Retry \u0026 Skip",
+    "Passed": true,
+    "Details": "Outcome=SkippedInUse"
+  },
+  {
+    "Category": "Edge Cases",
+    "Name": "Hard-Linked File Skipped",
+    "Passed": true,
+    "Details": "Outcome=SkippedHardLinked"
+  },
+  {
+    "Category": "Edge Cases",
+    "Name": "Sparse File Skipped",
+    "Passed": true,
+    "Details": "Outcome=SkippedSparseOrCloudFile"
+  },
+  {
+    "Category": "Edge Cases",
+    "Name": "Directory Junction Not Traversed",
+    "Passed": true,
+    "Details": "Target outside junction remained untouched"
+  },
+  {
+    "Category": "Estimator",
+    "Name": "Auto Algorithm Mapping",
+    "Passed": true,
+    "Details": "Auto selects Xpress4K (exe/small), Xpress8K (medium), LZX (\u003E=50MB)"
+  },
+  {
+    "Category": "Estimator",
+    "Name": "Skip Tiny \u0026 Media Files",
+    "Passed": true,
+    "Details": "Skipped \u003C4KB and .mp4; kept .pak"
+  },
+  {
+    "Category": "Governor",
+    "Name": "Thermal Status Reporting",
+    "Passed": true,
+    "Details": "Thermal=\u0027temperature unavailable\u0027"
+  },
+  {
+    "Category": "Governor",
+    "Name": "EcoQoS \u0026 Adaptive Worker Cap",
+    "Passed": true,
+    "Details": "Workers capped 1-2"
+  },
+  {
+    "Category": "Reliability",
+    "Name": "Cancel \u0026 Resume Checkpoint",
+    "Passed": true,
+    "Details": "SavedCount=25, All60CompressedAfterResume=True"
+  },
+  {
+    "Category": "Maintenance",
+    "Name": "UpdateWatcher Verify/Patch Detection",
+    "Passed": true,
+    "Details": "WatcherFired=True, NeedsRecompression=True"
+  },
+  {
+    "Category": "Safety",
+    "Name": "SettingsStore \u0026 Diagnostics Export",
+    "Passed": true,
+    "Details": "CloseAction=MinimizeToTray, ZipEntries=3"
+  },
+  {
+    "Category": "Real Game",
+    "Name": "Steam Auto-Detection",
+    "Passed": true,
+    "Details": "Id=steam:3202450, Title=Don\u0027t Fret Demo, Safety=Safe, DirectStorage=False, AntiCheat=False"
+  },
+  {
+    "Category": "Real Game",
+    "Name": "SmartEstimator Projection",
+    "Passed": true,
+    "Details": "Total=7.15 GB, ProjectedAuto=459.68 MB, ProjectedLZX=537.26 MB, EligibleFiles=108, Time=0.02s"
+  },
+  {
+    "Category": "Real Game",
+    "Name": "Before Benchmark",
+    "Passed": true,
+    "Details": "Throughput=47.5 MB/s, Latency=2.11 ms, CPU=0.0%"
+  },
+  {
+    "Category": "Real Game",
+    "Name": "Compress (Auto Mode, 10% CPU Budget)",
+    "Passed": true,
+    "Details": "Before=7.15 GB, After=6.71 GB, ActualSaved=450.69 MB (6.2%), Time=44.1s, AvgAppCPU=2.3%, PeakAppCPU=3.2%, DontFret.exeAlgo=Xpress4K, LargePackAlgo=Xpress8K"
+  },
+  {
+    "Category": "Real Game",
+    "Name": "After Benchmark \u0026 Regression Check",
+    "Passed": true,
+    "Details": "Throughput=943.9 MB/s, Latency=0.11 ms, Regression=False "
+  },
+  {
+    "Category": "Real Game",
+    "Name": "Launch DontFret.exe While Compressed",
+    "Passed": true,
+    "Details": "PID=27992, AliveAfter5s=True, Responding=True"
+  },
+  {
+    "Category": "Real Game",
+    "Name": "Full Decompress / Undo Round-Trip",
+    "Passed": true,
+    "Details": "RestoredDisk=7.15 GB (Orig=7.15 GB), Time=13.9s, WOF Cleared=True"
+  }
+]
